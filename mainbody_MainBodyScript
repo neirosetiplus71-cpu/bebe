@@ -1,0 +1,2589 @@
+-- Origin: env#3.loadstring | Chunk: nil | Bytes: 628090 | PlaceId: 116666795477778 | GameId: 10139875193
+
+
+local players = game:GetService("Players")
+local replicatedStorage = game:GetService("ReplicatedStorage")
+local runService = game:GetService("RunService")
+local userInputService = game:GetService("UserInputService")
+local lighting = game:GetService("Lighting")
+local soundService = game:GetService("SoundService")
+local localPlayer = players.LocalPlayer
+local currentCamera = workspace.CurrentCamera
+
+local state = {
+  EspEnabled = false,
+  EspPlayer = true,
+  EspNpc = true,
+  EspTeamCheck = true,
+  EspBox = true,
+  EspName = true,
+  EspHp = true,
+  EspDist = true,
+  EspTracer = false,
+  EspChams = false,
+  EspChamsTop = false,
+  EspMaxDist = 1500,
+  EspEnemyColor = Color3.fromRGB(255, 70, 70),
+  EspAllyColor = Color3.fromRGB(80, 200, 255),
+  BulletTracer = false,
+  BulletTracerLife = 1.5,
+  ShotAlert = false,
+  ShotAlertRadius = 12,
+  AimEnabled = false,
+  AimUseKey = false,
+  AimTeamCheck = true,
+  AimNpc = true,
+  AimPlayers = true,
+  SilentAim = false,
+  AimPart = "Head",
+  AimMode = "Screen",
+  AimFov = 160,
+  AimMaxDist = 600,
+  AimSmooth = 0.35,
+  AimVisibleOnly = true,
+  TriggerEnabled = false,
+  TriggerRadius = 14,
+  TriggerDelay = 0.08,
+  FovCircle = true,
+  NoRecoil = false,
+  NoSpread = false,
+  NoPump = false,
+  FastReload = false,
+  InfAmmo = false,
+  SpeedEnabled = false,
+  SpeedValue = 24,
+  JumpEnabled = false,
+  JumpValue = 50,
+  Noclip = false,
+  Fullbright = false,
+  Fov = 70,
+  FovEnabled = false,
+  InfoOverlay = false,
+  InfoMoney = true,
+  AlertSuperMajor = true,
+  AlertRound = true,
+  AlertCapture = false,
+  AlertDamage = false,
+  AlertSound = false,
+}
+
+local flag = true
+
+local function f1(p1, p2, p3)
+  pcall(function()
+    if _G.AntpNotify then
+      _G.AntpNotify(p1, p2, p3)
+    else
+      print("[Antp] " .. tostring(p1) .. ": " .. tostring(p2))
+    end
+  end)
+end
+
+local seen = {}
+
+local function f2(key, p4)
+  local ok, result = pcall(p4)
+
+  if not ok and not seen[key] then
+    seen[key] = true
+    print("[Antpocalypse] error in " .. key .. ": " .. tostring(result))
+    f1("Error: " .. key, tostring(result), "Error")
+  end
+
+  return ok
+end
+
+local instance, waitForChild, waitForChild2
+
+local function f3(instance2)
+  instance = instance2
+  waitForChild = instance2:WaitForChild("Humanoid", 10)
+  waitForChild2 = instance2:WaitForChild("HumanoidRootPart", 10)
+end
+
+if localPlayer.Character then
+  task.spawn(f3, localPlayer.Character)
+end
+
+local characterAdded = localPlayer.CharacterAdded
+
+local function f4()
+  local list = {}
+
+  for _, value in ipairs(players:GetPlayers()) do
+    if value ~= localPlayer then
+      local character = value.Character
+
+      if character and character.Parent then
+        local humanoid = character:FindFirstChildOfClass("Humanoid")
+        local humanoidRootPart = character:FindFirstChild("HumanoidRootPart")
+
+        if humanoid and humanoidRootPart and humanoid.Health > 0 then
+          list[#list + 1] = {
+            Player = value,
+            Char = character,
+            Hum = humanoid,
+            Root = humanoidRootPart,
+            Team = value:GetAttribute("Team") or character:GetAttribute("Team"),
+            Class = value:GetAttribute("Class") or "?",
+            Name = value.Name,
+            IsNpc = false,
+          }
+        end
+      end
+    end
+  end
+
+  local charactersSpawned = workspace:FindFirstChild("CharactersSpawned")
+
+  local npcs = charactersSpawned
+  npcs = charactersSpawned and charactersSpawned:FindFirstChild("Npcs")
+
+  if npcs then
+    for _, value2 in ipairs(npcs:GetChildren()) do
+      for _, value3 in ipairs(value2:GetChildren()) do
+        local humanoid2 = value3:FindFirstChildOfClass("Humanoid")
+
+        local humanoidRootPart2 = value3:FindFirstChild("HumanoidRootPart")
+          or value3.PrimaryPart
+
+        if humanoid2 and humanoidRootPart2 and humanoid2.Health > 0 then
+          list[#list + 1] = {
+            Char = value3,
+            Hum = humanoid2,
+            Root = humanoidRootPart2,
+            Team = value2.Name,
+            Class = value3.Name,
+            Name = value3.Name,
+            IsNpc = true,
+          }
+        end
+      end
+    end
+  end
+
+  return list
+end
+
+characterAdded:Connect(f3)
+
+local function getWaitForChild()
+  if instance and instance.Parent and waitForChild and waitForChild.Parent then
+    return waitForChild
+  end
+
+  return nil
+end
+
+local function f5(instance3, p5, p6)
+  if not instance3 then
+    return nil
+  end
+
+  local findFirstChild = instance3:FindFirstChild(p5)
+  local findFirstChild2 = findFirstChild and findFirstChild:FindFirstChild(p6)
+
+  if findFirstChild2 and findFirstChild2:IsA("ValueBase") then
+    return findFirstChild2.Value
+  end
+
+  return nil
+end
+
+local function f6(p7)
+  if not p7.Char then
+    return p7.Root
+  end
+
+  local findFirstChild3 = p7.Char:FindFirstChild(state.AimPart)
+
+  if not findFirstChild3 or not findFirstChild3:IsA("BasePart") then
+    findFirstChild3 = p7.Char:FindFirstChild("HumanoidRootPart") or p7.Root
+  end
+
+  return findFirstChild3
+end
+
+local function getGameValues()
+  local assets = replicatedStorage:FindFirstChild("Assets")
+  return assets and assets:FindFirstChild("GameValues")
+end
+
+local function f7(p8, p9)
+  if p8.IsNpc and not state.EspNpc then
+    return false
+  end
+
+  if not p8.IsNpc and not state.EspPlayer then
+    return false
+  end
+
+  if state.EspTeamCheck and p9 and p8.Team == p9 then
+    return false
+  end
+
+  return true
+end
+
+local function getTeam()
+  return localPlayer:GetAttribute("Team")
+end
+
+local function f8()
+  local list2 = {}
+  local assets2 = replicatedStorage:FindFirstChild("Assets")
+  local tools = assets2 and assets2:FindFirstChild("Tools")
+
+  if not tools then
+    return list2
+  end
+
+  for _, value4 in ipairs(tools:GetDescendants()) do
+    if value4:IsA("Tool") then
+      local config = value4:FindFirstChild("Config")
+
+      if config then
+        local ok2, v1 = pcall(require, config)
+
+        if ok2 and type(v1) == "table" then
+          local category = "Other"
+          local getFullName = value4:GetFullName()
+
+          if getFullName:find("Primaries") then
+            category = "Primary"
+          elseif getFullName:find("Secondaries") then
+            category = "Secondary"
+          elseif getFullName:find("Melees") then
+            category = "Melee"
+          elseif getFullName:find("Tertiaries") then
+            category = "Tertiary"
+          elseif getFullName:find("SpecialWeapons") or getFullName:find("SpecialGuns")
+            or getFullName:find("SpecialMelees") then
+            category = "Special"
+          end
+
+          list2[#list2 + 1] = {
+            label = string.format("%s — %s", category, value4.Name),
+            name = value4.Name,
+            category = category,
+            price = v1.Price,
+            damage = v1.Damage,
+            fireRate = v1.FireRate,
+            ammo = v1.MaxAmmo,
+            reload = v1.ReloadTime,
+            cooldown = v1.Cooldown,
+            headshot = v1.HeadShotMult,
+            bulletSpeed = v1.BulletSpeed,
+          }
+        end
+      end
+    end
+  end
+
+  table.sort(list2, function(p10, p11) return p10.label < p11.label end)
+  return list2
+end
+
+local v2 = {}
+
+local function getCount()
+  local count = 0
+
+  for _, value5 in ipairs(getgc(true)) do
+    if typeof(value5) == "table" then
+      local map = rawget(value5, "Event")
+
+      if typeof(map) == "table" then
+        for key2, value6 in pairs(map) do
+          if typeof(value6) == "table" and value6.Remote then
+            v2[value6.Remote] = key2
+            count = count + 1
+          end
+        end
+      end
+    end
+  end
+
+  return count
+end
+
+local v3 = {}
+local list3 = {}
+
+local function f9(key3, p12)
+  v3[key3] = v3[key3] or {}
+  table.insert(v3[key3], p12)
+end
+
+local function f10(key4, ...)
+  local list4 = v3[key4]
+
+  if not list4 then
+    return
+  end
+
+  for _, value7 in ipairs(list4) do
+    task.spawn(value7, ...)
+  end
+end
+
+local function f11()
+  local count2 = getCount()
+  local waitForChild3 = replicatedStorage:WaitForChild("Communication", 20)
+
+  if not waitForChild3 then
+    return 0
+  end
+
+  local waitForChild4 = waitForChild3:WaitForChild("Events", 20)
+
+  if not waitForChild4 then
+    return 0
+  end
+
+  local count3 = 0
+
+  local function f12(child)
+    if not child:IsA("RemoteEvent") then
+      return
+    end
+
+    local v4 = v2[child]
+
+    if not v4 then
+      return
+    end
+
+    table.insert(list3, child.OnClientEvent:Connect(function(...) f10(v4, ...) end))
+    count3 = count3 + 1
+  end
+
+  for _, value8 in ipairs(waitForChild4:GetChildren()) do
+    f12(value8)
+  end
+
+  table.insert(list3, waitForChild4.ChildAdded:Connect(function(child2)
+    task.wait(0.1)
+    f12(child2)
+  end))
+
+  return count2, count3
+end
+
+local function getIsDescendantOf(instance4)
+  if not instance4 then
+    return false
+  end
+
+  local raycastParams = RaycastParams.new()
+  raycastParams.FilterType = Enum.RaycastFilterType.Exclude
+  raycastParams.FilterDescendantsInstances = instance and { instance } or {}
+
+  local position = currentCamera.CFrame.Position
+  local raycast = workspace:Raycast(position, instance4.Position - position, raycastParams)
+  return raycast == nil or raycast.Instance:IsDescendantOf(instance4.Parent)
+end
+
+local v5 = 0
+
+local function f13()
+  pcall(function()
+    local currentCash = localPlayer.PlayerGui.MenuGui.ClassesMenu.ClassesFrame.LoadoutFrame.TopFrame.CurrentCash
+
+    if currentCash then
+      local text = tostring(currentCash.Text)
+      local sD = text:match("%$%s*([%d,]+)") or text:match("([%d,]+)")
+
+      if sD then
+        local v6 = tonumber(sD:gsub(",", ""))
+
+        if v6 then
+          v5 = v6
+        end
+      end
+    end
+  end)
+
+  return v5
+end
+
+f9("SendUpdatedMoneyToClient", function(text2)
+  if type(text2) == "number" then
+    v5 = text2
+  elseif typeof(text2) == "string" then
+    v5 = tonumber(text2:match("(%d+)")) or v5
+  end
+end)
+
+local function getDrawing(p13, map2)
+  local drawing
+
+  if not pcall(function() drawing = Drawing.new(p13) end) or not drawing then
+    return nil
+  end
+
+  if map2 then
+    for key5, value9 in pairs(map2) do
+      pcall(function() drawing[key5] = value9 end)
+    end
+  end
+
+  return drawing
+end
+
+local function f14(map3)
+  for _, value10 in pairs(map3) do
+    if value10 then
+      pcall(function() value10.Visible = false end)
+    end
+  end
+end
+
+local function getMagnitude(position2, p14, p15)
+  local v7 = p15 - p14
+  local magnitude = v7.Magnitude
+  local clamped = 0
+
+  if magnitude > 0.001 then
+    local v8 = position2 - p14
+    clamped = math.clamp(v8:Dot(v7) / (magnitude * magnitude), 0, 1)
+  end
+
+  return (position2 - (p14 + v7 * clamped)).Magnitude
+end
+
+local function f15(char)
+  local ok3, result2, v9 = pcall(function() return char:GetBoundingBox() end)
+
+  if not ok3 or not result2 then
+    return nil
+  end
+
+  local huge = math.huge
+  local huge2 = math.huge
+  local x = -math.huge
+  local y = -math.huge
+  local y2 = huge2
+  local x2 = huge
+  local flag2 = false
+  local v10 = v9 * 0.5
+
+  for i = -1, 1, 2 do
+    for j = -1, 1, 2 do
+      for k = -1, 1, 2 do
+        local new = CFrame.new
+        local x3 = v10.X
+        local y3 = v10.Y
+
+        local screenPoint, onScreen = currentCamera:WorldToViewportPoint((result2 * new(
+          x3 * i, y3 * j, v10.Z * k
+        )).Position)
+
+        if screenPoint.Z > 0 and (onScreen or true) then
+          flag2 = true
+
+          if screenPoint.X < x2 then
+            x2 = screenPoint.X
+          end
+
+          if screenPoint.X > x then
+            x = screenPoint.X
+          end
+
+          if screenPoint.Y < y2 then
+            y2 = screenPoint.Y
+          end
+
+          if screenPoint.Y > y then
+            y = screenPoint.Y
+          end
+        end
+      end
+    end
+  end
+
+  if not flag2 then
+    return nil
+  end
+
+  return x2, y2, x - x2, y - y2
+end
+
+local map4 = {}
+
+local function f16(position3, p16)
+  if not waitForChild2 or not waitForChild2.Parent then
+    f1("Teleport", "character not found", "Error")
+    return
+  end
+
+  waitForChild2.CFrame = CFrame.new(position3 + Vector3.new(0, 4, 0))
+
+  if p16 then
+    f1("Teleport", p16, "Success")
+  end
+end
+
+local function f17(char2)
+  local v11 = map4[char2]
+
+  if not v11 then
+    v11 = {
+      box = getDrawing("Square", { Filled = false, Thickness = 1, Visible = false }),
+      hpBg = getDrawing("Square", { Filled = true, Visible = false }),
+      hpFill = getDrawing("Square", { Filled = true, Visible = false }),
+      label = getDrawing("Text", {
+        Center = true,
+        Outline = true,
+        Font = 2,
+        Size = 14,
+        Visible = false,
+      }),
+      dist = getDrawing("Text", {
+        Center = true,
+        Outline = true,
+        Font = 2,
+        Size = 13,
+        Visible = false,
+      }),
+      tracer = getDrawing("Line", { Thickness = 1, Visible = false }),
+    }
+
+    map4[char2] = v11
+  end
+
+  return v11
+end
+
+local map5 = {}
+
+local function makeHighlight(p17, p18)
+  local instance5 = map5[p17.Char]
+
+  if not state.EspChams then
+    if instance5 then
+      pcall(function() instance5:Destroy() end)
+      map5[p17.Char] = nil
+    end
+
+    return
+  end
+
+  local antpChams = instance5
+
+  if not antpChams or not antpChams.Parent then
+    antpChams = Instance.new("Highlight")
+    antpChams.Name = "AntpChams"
+    antpChams.Parent = p17.Char
+
+    map5[p17.Char] = antpChams
+  end
+
+  antpChams.FillColor = p18 and state.EspEnemyColor or state.EspAllyColor
+  antpChams.OutlineColor = Color3.new(0, 0, 0)
+  antpChams.FillTransparency = 0.5
+  antpChams.OutlineTransparency = 0.3
+
+  antpChams.DepthMode = state.EspChamsTop and Enum.HighlightDepthMode.AlwaysOnTop
+    or Enum.HighlightDepthMode.Occluded
+end
+
+local list5 = {}
+
+local function f18(from, to)
+  local line = getDrawing("Line", { Thickness = 1, Color = state.EspEnemyColor })
+
+  if not line then
+    return
+  end
+
+  local removed
+
+  if #list5 >= 64 then
+    removed = table.remove(list5, 1)
+
+    if removed and removed.line then
+      pcall(function() removed.line:Destroy() end)
+    end
+  end
+
+  table.insert(list5, {
+    line = line,
+    from = from,
+    to = to,
+    expire = os.clock() + state.BulletTracerLife,
+  })
+end
+
+local function f19(p19)
+  if not p19 then
+    return "Pick a weapon from the list."
+  end
+
+  local list6 = {
+    string.format("**%s** (%s)", p19.name, p19.category),
+    string.format("Price: %s", p19.price and "$" .. p19.price or "-"),
+    string.format("Damage: %s", p19.damage or "-"),
+  }
+
+  if p19.fireRate then
+    list6[#list6 + 1] = string.format("Fire rate: %s rpm", p19.fireRate)
+  end
+
+  if p19.cooldown then
+    list6[#list6 + 1] = string.format("Swing cooldown: %ss", p19.cooldown)
+  end
+
+  if p19.ammo then
+    list6[#list6 + 1] = string.format("Magazine: %s", p19.ammo)
+  end
+
+  if p19.reload then
+    list6[#list6 + 1] = string.format("Reload: %ss", p19.reload)
+  end
+
+  if p19.headshot then
+    list6[#list6 + 1] = string.format("Headshot multiplier: x%s", p19.headshot)
+  end
+
+  if p19.bulletSpeed then
+    list6[#list6 + 1] = string.format("Bullet speed: %s", p19.bulletSpeed)
+  end
+
+  return table.concat(list6, "\n")
+end
+
+local function f20()
+  for _, value11 in ipairs(list5) do
+    pcall(function() value11.line:Destroy() end)
+  end
+
+  list5 = {}
+end
+
+local function f21()
+  local now = os.clock()
+
+  for m = #list5, 1, -1 do
+    local v12 = list5[m]
+
+    if now >= v12.expire then
+      pcall(function() v12.line:Destroy() end)
+      table.remove(list5, m)
+    else
+      local worldToViewportPoint = currentCamera:WorldToViewportPoint(v12.from)
+      local worldToViewportPoint2 = currentCamera:WorldToViewportPoint(v12.to)
+
+      if worldToViewportPoint.Z > 0 and worldToViewportPoint2.Z > 0 then
+        v12.line.From = Vector2.new(worldToViewportPoint.X, worldToViewportPoint.Y)
+        v12.line.To = Vector2.new(worldToViewportPoint2.X, worldToViewportPoint2.Y)
+        v12.line.Visible = true
+
+        v12.line.Transparency = math.clamp((v12.expire - now)
+          / math.max(state.BulletTracerLife, 0.01), 0, 1)
+      else
+        v12.line.Visible = false
+      end
+    end
+  end
+end
+
+local function f22()
+  local team = getTeam()
+  local position4 = waitForChild2 and waitForChild2.Position
+  local v13 = {}
+  local v14 = {}
+  local count4 = 0
+  local v15 = currentCamera.ViewportSize.X / 2
+  local y4 = currentCamera.ViewportSize.Y
+
+  for _, value12 in ipairs(f4()) do
+    if count4 < 96 and position4 and f7(value12, team) then
+      local magnitude2 = (value12.Root.Position - position4).Magnitude
+
+      if magnitude2 <= state.EspMaxDist then
+        local v16 = not (team and value12.Team == team)
+        makeHighlight(value12, v16)
+        v14[value12.Char] = true
+        local v17, v18, v19, v20 = f15(value12.Char)
+
+        if v17 and v19 and v20 and v19 >= 2 and v20 >= 2 then
+          local v21 = f17(value12.Char)
+
+          if v21 then
+            count4 = count4 + 1
+            v13[value12.Char] = true
+            local espEnemyColor = v16 and state.EspEnemyColor or state.EspAllyColor
+
+            if v21.box then
+              v21.box.Visible = state.EspBox
+              v21.box.Position = Vector2.new(v17, v18)
+              v21.box.Size = Vector2.new(v19, v20)
+              v21.box.Color = espEnemyColor
+            end
+
+            if v21.label then
+              v21.label.Visible = state.EspName
+
+              if value12.IsNpc then
+                v21.label.Text = "[NPC] " .. value12.Class
+              else
+                v21.label.Text = value12.Name .. " · " .. tostring(value12.Class)
+              end
+
+              v21.label.Position = Vector2.new(v17 + v19 / 2, v18 - 16)
+              v21.label.Color = espEnemyColor
+            end
+
+            if v21.dist then
+              v21.dist.Visible = state.EspDist
+              v21.dist.Text = string.format("%dm", math.floor(magnitude2 / 3))
+              v21.dist.Position = Vector2.new(v17 + v19 / 2, v18 + v20 + 2)
+              v21.dist.Color = Color3.fromRGB(235, 235, 235)
+            end
+
+            if v21.hpBg and v21.hpFill then
+              local clamped2 = math.clamp(
+                value12.Hum.Health / math.max(value12.Hum.MaxHealth, 1), 0, 1
+              )
+
+              local v22 = v20 * clamped2
+
+              v21.hpBg.Visible = state.EspHp
+              v21.hpBg.Position = Vector2.new(v17 - 5, v18)
+              v21.hpBg.Size = Vector2.new(3, v20)
+              v21.hpBg.Color = Color3.fromRGB(25, 25, 25)
+              v21.hpFill.Visible = state.EspHp
+              v21.hpFill.Position = Vector2.new(v17 - 5, v18 + (v20 - v22))
+              v21.hpFill.Size = Vector2.new(3, v22)
+
+              v21.hpFill.Color = Color3.fromRGB(70, 220, 90):Lerp(
+                Color3.fromRGB(235, 50, 50), 1 - clamped2
+              )
+            end
+
+            if v21.tracer then
+              v21.tracer.Visible = state.EspTracer
+              v21.tracer.From = Vector2.new(v15, y4)
+              v21.tracer.To = Vector2.new(v17 + v19 / 2, v18 + v20)
+              v21.tracer.Color = espEnemyColor
+            end
+          end
+        end
+      end
+    end
+  end
+
+  for key6, value13 in pairs(map4) do
+    if not v13[key6] then
+      f14(value13)
+    end
+  end
+
+  for key7, value14 in pairs(map5) do
+    if not v14[key7] then
+      pcall(function() value14:Destroy() end)
+      map5[key7] = nil
+    end
+  end
+end
+
+local antpAlert = Instance.new("Sound")
+antpAlert.Name = "AntpAlert"
+antpAlert.SoundId = "rbxassetid://4590662766"
+antpAlert.Volume = 1.5
+antpAlert.Parent = soundService
+
+local function getJoined(...)
+  local list7 = {}
+
+  for n = 1, select("#", ...) do
+    local v23 = select(n, ...)
+    local v24 = typeof(v23)
+
+    if v24 == "Instance" then
+      list7[#list7 + 1] = v23.Name
+    elseif v24 == "table" then
+      list7[#list7 + 1] = "{table}"
+    else
+      list7[#list7 + 1] = tostring(v23)
+    end
+  end
+
+  return table.concat(list7, ", ")
+end
+
+local function f23()
+  if not state.AlertSound then
+    return
+  end
+
+  pcall(function() antpAlert:Play() end)
+end
+
+f9("ReplicatedClientBullet", function(p20, p21, p22, p23, p24, p25, p26)
+  if typeof(p21) ~= "Vector3" or typeof(p24) ~= "Vector3" then
+    return
+  end
+
+  if state.BulletTracer then
+    f18(p24, p21)
+  end
+
+  if state.ShotAlert and waitForChild2 and waitForChild2.Parent then
+    local magnitude3 = getMagnitude(waitForChild2.Position, p24, p21)
+
+    if magnitude3 <= state.ShotAlertRadius then
+      local name = p25 and typeof(p25) == "Instance" and p25.Name or "?"
+
+      if p25 ~= localPlayer then
+        f1(
+          "Shots nearby", name .. " · " .. string.format("%.0f m", magnitude3 / 3.28),
+          "Warning"
+        )
+
+        f23()
+      end
+    end
+  end
+end)
+
+f9("SUPERMAJORSUMMONED", function(...)
+  if not state.AlertSuperMajor then
+    return
+  end
+
+  local joined = getJoined(...)
+  f1("SuperMajor", joined ~= "" and joined or "SuperMajor has been summoned", "Warning")
+  f23()
+end)
+
+f9("NewGameStarted", function(...)
+  if not state.AlertRound then
+    return
+  end
+
+  f1("New round", getJoined(...), "Success")
+  f23()
+end)
+
+f9("DeclareWinner", function(...)
+  if not state.AlertRound then
+    return
+  end
+
+  f1("Winner", getJoined(...), "Info")
+  f23()
+end)
+
+f9("StartIntermission", function(...)
+  if not state.AlertRound then
+    return
+  end
+
+  f1("Intermission", getJoined(...), "Info")
+end)
+
+f9("InsertedPlayerIntoCaptureRadius", function(...)
+  if not state.AlertCapture then
+    return
+  end
+
+  local joined2 = getJoined(...)
+
+  f1(
+    "Enemy on objective", joined2 ~= "" and joined2 or "a player entered the capture radius",
+    "Warning"
+  )
+
+  f23()
+end)
+
+local function getPosition()
+  local map6 = workspace:FindFirstChild("Map")
+  local spawnParts = map6 and map6:FindFirstChild("SpawnParts")
+  local team2 = getTeam()
+
+  if spawnParts then
+    for _, value15 in ipairs(spawnParts:GetChildren()) do
+      if value15.Name:find(tostring(team2)) then
+        local position5
+        pcall(function() position5 = value15:GetPivot().Position end)
+
+        if position5 then
+          return position5
+        end
+      end
+    end
+  end
+
+  return nil
+end
+
+f9("DamagedBy", function(...)
+  if not state.AlertDamage then
+    return
+  end
+
+  f1("Damage taken", getJoined(...), "Error")
+end)
+
+f9("NotifyWhoKilledYou", function(...)
+  if not state.AlertDamage then
+    return
+  end
+
+  f1("You were killed", getJoined(...), "Error")
+end)
+
+f9("SendClientRewardsToDisplay", function(...)
+  local joined3 = getJoined(...)
+
+  if joined3 ~= "" then
+    f1("Reward", joined3, "Success")
+  end
+end)
+
+local aimbotKey = false
+
+local function f24()
+  if not state.AimEnabled then
+    return false
+  end
+
+  if state.AimUseKey and not aimbotKey then
+    return false
+  end
+
+  return true
+end
+
+local v25
+
+local function f25()
+  if v25 then
+    return v25
+  end
+
+  local ok4, result3 = pcall(function()
+    return require(localPlayer.PlayerScripts.Client.Services.DynamicCrossHairController)
+  end)
+
+  if ok4 and type(result3) == "table" then
+    v25 = result3
+  end
+
+  return v25
+end
+
+local getCrossHairRayCast, target, f26
+
+local function f27(p27)
+  local v26 = f25()
+
+  if not v26 then
+    if p27 then
+      f1("Silent aim", "crosshair module not found", "Error")
+    end
+
+    return false
+  end
+
+  if not getCrossHairRayCast then
+    getCrossHairRayCast = v26.GetCrossHairRayCast
+  end
+
+  if p27 then
+    function v26.GetCrossHairRayCast(...)
+      if f24() then
+        local v27 = f26()
+
+        if v27 then
+          target = v27.target
+          return v27.part.Position
+        end
+      end
+
+      target = nil
+      return getCrossHairRayCast(...)
+    end
+  else
+    target = nil
+
+    if getCrossHairRayCast then
+      v26.GetCrossHairRayCast = getCrossHairRayCast
+    end
+  end
+
+  return true
+end
+
+function f26()
+  local team3 = getTeam()
+  local position6 = waitForChild2 and waitForChild2.Position
+
+  if not position6 then
+    return nil
+  end
+
+  local v28 = currentCamera.ViewportSize.X / 2
+  local v29 = currentCamera.ViewportSize.Y / 2
+  local huge3 = math.huge
+  local v30
+
+  for _, value16 in ipairs(f4()) do
+    if value16.IsNpc and state.AimNpc or not value16.IsNpc and state.AimPlayers then
+      if not (team3 and value16.Team == team3) or not state.AimTeamCheck then
+        local v31 = f6(value16)
+        local position7 = v31 and v31.Position
+
+        if position7 then
+          local magnitude4 = (position7 - position6).Magnitude
+
+          if magnitude4 <= state.AimMaxDist then
+            if not state.AimVisibleOnly or getIsDescendantOf(v31) then
+              local worldToViewportPoint3 = currentCamera:WorldToViewportPoint(position7)
+
+              if worldToViewportPoint3.Z > 0 then
+                local root = math.sqrt((worldToViewportPoint3.X - v28) ^ 2
+                  + (worldToViewportPoint3.Y - v29) ^ 2)
+
+                local huge4 = root
+
+                if state.AimMode == "Distance" then
+                  huge4 = magnitude4
+                elseif root > state.AimFov then
+                  huge4 = math.huge
+                end
+
+                if huge4 < huge3 then
+                  huge3 = huge4
+
+                  v30 = {
+                    target = value16,
+                    part = v31,
+                    screenDist = root,
+                    distance = magnitude4,
+                  }
+                end
+              end
+            end
+          end
+        end
+      end
+    end
+  end
+
+  return v30
+end
+
+local function f28()
+  local team4 = getTeam()
+  local position8 = waitForChild2 and waitForChild2.Position
+  local huge5 = math.huge
+
+  if not position8 then
+    return nil
+  end
+
+  local v32
+
+  for _, value17 in ipairs(f4()) do
+    if value17.IsNpc ~= true and (not team4 or value17.Team ~= team4) then
+      local magnitude5 = (value17.Root.Position - position8).Magnitude
+
+      if magnitude5 < huge5 then
+        v32 = value17
+        huge5 = magnitude5
+      end
+    end
+  end
+
+  return v32, huge5
+end
+
+local color3 = Color3
+
+local function f29()
+  local list8 = {}
+  local gameValues = getGameValues()
+
+  if gameValues then
+    local v33 = f5(gameValues, "Time", "GameTimeLeft") or 0
+
+    list8[#list8 + 1] = {
+      text = string.format("Round %02d:%02d", math.floor(v33 / 60), math.floor(v33 % 60)),
+      color = Color3.fromRGB(255, 215, 120),
+    }
+
+    local v34 = f5(gameValues, "Tickets", "RedTeamTickets")
+    local v35 = f5(gameValues, "Tickets", "BlackTeamTickets")
+
+    list8[#list8 + 1] = {
+      text = string.format("Tickets  Red %d  Black %d", v34 or 0, v35 or 0),
+      color = Color3.fromRGB(235, 235, 235),
+    }
+
+    local v36 = f5(gameValues, "Scores", "RedTeamScore")
+    local v37 = f5(gameValues, "Scores", "BlackTeamScore")
+
+    list8[#list8 + 1] = {
+      text = string.format("Score    Red %d  Black %d", v36 or 0, v37 or 0),
+      color = Color3.fromRGB(235, 235, 235),
+    }
+  end
+
+  if state.InfoMoney then
+    list8[#list8 + 1] = { text = "$" .. tostring(f13()), color = Color3.fromRGB(150, 240, 150) }
+  end
+
+  local playerKillsCount = localPlayer:FindFirstChild("PlayerKillsCount")
+  local npcKillsCount = localPlayer:FindFirstChild("NpcKillsCount")
+  local deaths = localPlayer:FindFirstChild("Deaths")
+
+  list8[#list8 + 1] = {
+    text = string.format(
+      "You: kills %s  NPC %s  deaths %s", playerKillsCount and playerKillsCount.Value or 0,
+      npcKillsCount and npcKillsCount.Value or 0, deaths and deaths.Value or 0
+    ),
+    color = Color3.fromRGB(235, 235, 235),
+  }
+
+  local team5 = getTeam()
+  local position9 = waitForChild2 and waitForChild2.Position
+  local count5 = 0
+  local count6 = 0
+
+  if position9 then
+    for _, value18 in ipairs(f4()) do
+      if value18.IsNpc ~= true and (value18.Root.Position - position9).Magnitude <= 400 then
+        if team5 and value18.Team == team5 then
+          count5 = count5 + 1
+        else
+          count6 = count6 + 1
+        end
+      end
+    end
+  end
+
+  list8[#list8 + 1] = {
+    text = string.format("Nearby: enemies %d  allies %d", count6, count5),
+    color = count6 > 0 and Color3.fromRGB(255, 150, 150) or Color3.fromRGB(200, 200, 200),
+  }
+
+  return list8
+end
+
+local drawing2 = getDrawing("Circle", {
+  Thickness = 1,
+  NumSides = 64,
+  Filled = false,
+  Color = color3.fromRGB(255, 255, 255),
+})
+
+local function getTool()
+  if not instance then
+    return nil
+  end
+
+  local tool = instance:FindFirstChildOfClass("Tool")
+
+  if tool and tool:GetAttribute("IsGun") == true then
+    return tool
+  end
+
+  return nil
+end
+
+local map7 = {}
+
+local function f30()
+  for key8, value19 in pairs(map7) do
+    for key9, value20 in pairs(value19) do
+      pcall(function() key8[key9] = value20 == false and nil or value20 end)
+    end
+  end
+
+  map7 = {}
+end
+
+local now2 = 0
+
+local function f31()
+  if not state.TriggerEnabled then
+    return
+  end
+
+  if os.clock() - now2 < state.TriggerDelay then
+    return
+  end
+
+  local tool2 = getTool()
+
+  if not tool2 then
+    return
+  elseif (tool2:GetAttribute("CurrentAmmo") or 0) < 1 then
+    return
+  end
+
+  if tool2:GetAttribute("IsReloading") then
+    return
+  end
+
+  local v38 = false
+
+  if state.SilentAim then
+    v38 = target ~= nil
+  else
+    local v39 = f26()
+
+    if v39 then
+      v38 = v39.screenDist <= state.TriggerRadius
+    end
+  end
+
+  if v38 then
+    now2 = os.clock()
+
+    task.spawn(function()
+      pcall(function() mouse1press() end)
+      task.wait(0.04)
+      pcall(function() mouse1release() end)
+    end)
+  end
+end
+
+local fieldOfView
+
+local function f32()
+  if fieldOfView then
+    pcall(function() currentCamera.FieldOfView = fieldOfView end)
+    fieldOfView = nil
+  end
+end
+
+local function f33()
+  local map8 = workspace:FindFirstChild("Map")
+  local objectives = map8 and map8:FindFirstChild("Objectives")
+  local list9 = {}
+
+  if objectives then
+    for _, value21 in ipairs(objectives:GetChildren()) do
+      local position10
+
+      if position10 then
+        list9[#list9 + 1] = { name = value21.Name, position = position10 }
+      end
+    end
+  end
+
+  return list9
+end
+
+local map9 = {}
+
+local function f34()
+  for key10, value22 in pairs(map9) do
+    pcall(function()
+      if key10.Parent then
+        key10.CanCollide = value22
+      end
+    end)
+  end
+
+  map9 = {}
+end
+
+
+local map10
+
+local function f35()
+  if not map10 then
+    map10 = {
+      Brightness = lighting.Brightness,
+      ClockTime = lighting.ClockTime,
+      Ambient = lighting.Ambient,
+      OutdoorAmbient = lighting.OutdoorAmbient,
+      FogEnd = lighting.FogEnd,
+      GlobalShadows = lighting.GlobalShadows,
+      EnvironmentDiffuseScale = lighting.EnvironmentDiffuseScale,
+      EnvironmentSpecularScale = lighting.EnvironmentSpecularScale,
+    }
+  end
+
+  lighting.Brightness = 3
+  lighting.ClockTime = 14
+  lighting.Ambient = Color3.fromRGB(160, 160, 160)
+  lighting.OutdoorAmbient = Color3.fromRGB(160, 160, 160)
+  lighting.FogEnd = 100000
+  lighting.GlobalShadows = false
+  lighting.EnvironmentDiffuseScale = 1
+  lighting.EnvironmentSpecularScale = 1
+end
+
+local function f36()
+  if not fieldOfView then
+    fieldOfView = currentCamera.FieldOfView
+  end
+
+  if state.FovEnabled then
+    currentCamera.FieldOfView = state.Fov
+  end
+end
+
+local function f37()
+  if not map10 then
+    return
+  end
+
+  for key11, value23 in pairs(map10) do
+    pcall(function() lighting[key11] = value23 end)
+  end
+
+  map10 = nil
+end
+
+local map11 = {}
+
+local function f38(key12)
+  if not map11[key12] then
+    map11[key12] = getDrawing("Text", {
+      Center = false,
+      Outline = true,
+      Font = 2,
+      Size = 15,
+      Color = Color3.fromRGB(240, 240, 240),
+    })
+  end
+
+  return map11[key12]
+end
+
+local function f39()
+  local list10 = f29()
+  local v40 = currentCamera.ViewportSize.Y - 20 - #list10 * 18
+
+  for index, value24 in ipairs(list10) do
+    local v41 = f38(index)
+
+    if v41 then
+      v41.Visible = state.InfoOverlay
+      v41.Text = value24.text
+      v41.Color = value24.color
+      v41.Position = Vector2.new(16, v40 + (index - 1) * 18)
+    end
+  end
+
+  for i6 = #list10 + 1, #map11 do
+    if map11[i6] then
+      map11[i6].Visible = false
+    end
+  end
+end
+
+local v42, antpocalypseWindow
+
+do
+  v42 = {}
+
+  task.spawn(function()
+    while flag do
+      currentCamera = workspace.CurrentCamera
+      local waitForChild5 = getWaitForChild()
+
+      if waitForChild5 then
+        if state.SpeedEnabled then
+          waitForChild5.WalkSpeed = state.SpeedValue
+        end
+
+        if state.JumpEnabled then
+          waitForChild5.UseJumpPower = true
+          waitForChild5.JumpPower = state.JumpValue
+        end
+      end
+
+      task.wait(0.4)
+    end
+  end)
+
+  local ok5, result4 = pcall(function()
+    return loadstring(game:HttpGet("https://raw.githubusercontent.com/neirosetiplus71-cpu/bebe/refs/heads/main/bobloui_girlmaker"))()
+  end)
+
+  local v43
+
+  if ok5 and type(result4) == "table" then
+    v43 = result4
+  end
+
+  if not v43 then
+    flag = false
+    warn("[Antpocalypse] failed to load BobloUI")
+    return
+  end
+
+  antpocalypseWindow = v43:CreateWindow({
+    Id = "girlmaker-antpocalypse",
+    Title = "Antpocalypse",
+    Icon = "bug",
+    Theme = "Dark",
+    FooterText = "by GirlMaker",
+    ConfigFolder = "GirlMaker_Antpocalypse",
+    AutoLoad = true,
+  })
+end
+
+local function f40(p28, p29, p30)
+end
+
+_G.AntpNotify = f40
+
+local espAddSection = antpocalypseWindow:AddTab({
+  Id = "visuals",
+  Title = "Visuals",
+  Icon = "eye",
+}):AddSection({
+  Title = "ESP",
+  Icon = "scan-eye",
+})
+
+espAddSection:AddToggle({
+  Id = "EspEnabled",
+  Title = "ESP enabled",
+  Icon = "scan-eye",
+  Default = state.EspEnabled,
+  Style = "Switch",
+  Callback = function(value25) state.EspEnabled = value25 end,
+})
+
+espAddSection:AddToggle({
+  Id = "EspPlayer",
+  Title = "Players",
+  Icon = "users",
+  Default = state.EspPlayer,
+  VisibleWhen = { EspEnabled = true },
+  Callback = function(value26) state.EspPlayer = value26 end,
+})
+
+espAddSection:AddToggle({
+  Id = "EspNpc",
+  Title = "NPC",
+  Icon = "bug",
+  Default = state.EspNpc,
+  VisibleWhen = { EspEnabled = true },
+  Callback = function(value27) state.EspNpc = value27 end,
+})
+
+espAddSection:AddToggle({
+  Id = "EspTeamCheck",
+  Title = "Hide teammates",
+  Icon = "shield",
+  Default = state.EspTeamCheck,
+  VisibleWhen = { EspEnabled = true },
+  Callback = function(value28) state.EspTeamCheck = value28 end,
+})
+
+espAddSection:AddDivider({ Title = "Elements" })
+
+espAddSection:AddToggle({
+  Id = "EspBox",
+  Title = "Box",
+  Icon = "square",
+  Default = state.EspBox,
+  VisibleWhen = { EspEnabled = true },
+  Callback = function(value29) state.EspBox = value29 end,
+})
+
+espAddSection:AddToggle({
+  Id = "EspName",
+  Title = "Name and class",
+  Icon = "tag",
+  Default = state.EspName,
+  VisibleWhen = { EspEnabled = true },
+  Callback = function(value30) state.EspName = value30 end,
+})
+
+espAddSection:AddToggle({
+  Id = "EspHp",
+  Title = "Health bar",
+  Icon = "heart-pulse",
+  Default = state.EspHp,
+  VisibleWhen = { EspEnabled = true },
+  Callback = function(value31) state.EspHp = value31 end,
+})
+
+espAddSection:AddToggle({
+  Id = "EspDist",
+  Title = "Distance",
+  Icon = "ruler",
+  Default = state.EspDist,
+  VisibleWhen = { EspEnabled = true },
+  Callback = function(value32) state.EspDist = value32 end,
+})
+
+espAddSection:AddToggle({
+  Id = "EspTracer",
+  Title = "Tracers to target",
+  Icon = "move-up-right",
+  Default = state.EspTracer,
+  VisibleWhen = { EspEnabled = true },
+  Callback = function(value33) state.EspTracer = value33 end,
+})
+
+espAddSection:AddToggle({
+  Id = "EspChams",
+  Title = "Model highlight (chams)",
+  Icon = "sparkles",
+  Default = state.EspChams,
+  VisibleWhen = { EspEnabled = true },
+  Callback = function(value34) state.EspChams = value34 end,
+})
+
+espAddSection:AddToggle({
+  Id = "EspChamsTop",
+  Title = "Chams through walls",
+  Icon = "layers",
+  Default = state.EspChamsTop,
+  VisibleWhen = { EspEnabled = true, EspChams = true },
+  Callback = function(value35) state.EspChamsTop = value35 end,
+})
+
+espAddSection:AddSlider({
+  Id = "EspMaxDist",
+  Title = "Max distance",
+  Min = 100,
+  Max = 5000,
+  Default = state.EspMaxDist,
+  Step = 50,
+  Suffix = " studs",
+  Icon = "ruler",
+  VisibleWhen = { EspEnabled = true },
+  Callback = function(value36) state.EspMaxDist = value36 end,
+})
+
+espAddSection:AddColorPicker({
+  Id = "EspEnemyColor",
+  Title = "Enemy color",
+  Default = state.EspEnemyColor,
+  VisibleWhen = { EspEnabled = true },
+  Callback = function(value37) state.EspEnemyColor = value37 end,
+})
+
+espAddSection:AddColorPicker({
+  Id = "EspAllyColor",
+  Title = "Ally color",
+  Default = state.EspAllyColor,
+  VisibleWhen = { EspEnabled = true },
+  Callback = function(value38) state.EspAllyColor = value38 end,
+})
+
+local gunshotsAddSection = antpocalypseWindow:AddTab({
+  Id = "radar",
+  Title = "Radar",
+  Icon = "radio",
+}):AddSection({
+  Title = "Gunshots",
+  Icon = "crosshair",
+})
+
+gunshotsAddSection:AddParagraph({
+  Content = "The game replicates every shot of every player to each client (ReplicatedClientBullet): muzzle position, direction and impact point. Hence tracers and alerts, with no extra server calls.",
+})
+
+gunshotsAddSection:AddToggle({
+  Id = "BulletTracer",
+  Title = "Bullet tracers",
+  Icon = "git-commit-horizontal",
+  Default = state.BulletTracer,
+  Style = "Switch",
+  Callback = function(value39)
+    state.BulletTracer = value39
+
+    if not value39 then
+      f20()
+    end
+  end,
+})
+
+gunshotsAddSection:AddSlider({
+  Id = "BulletTracerLife",
+  Title = "Tracer lifetime",
+  Min = 0.2,
+  Max = 6,
+  Default = state.BulletTracerLife,
+  Step = 0.1,
+  Suffix = "s",
+  Icon = "timer",
+  VisibleWhen = { BulletTracer = true },
+  Callback = function(value40) state.BulletTracerLife = value40 end,
+})
+
+gunshotsAddSection:AddToggle({
+  Id = "ShotAlert",
+  Title = "Shots nearby alert",
+  Icon = "bell-ring",
+  Default = state.ShotAlert,
+  Style = "Switch",
+  Callback = function(value41) state.ShotAlert = value41 end,
+})
+
+gunshotsAddSection:AddSlider({
+  Id = "ShotAlertRadius",
+  Title = "Alert radius",
+  Min = 2,
+  Max = 60,
+  Default = state.ShotAlertRadius,
+  Step = 1,
+  Suffix = " studs",
+  Icon = "radius",
+  VisibleWhen = { ShotAlert = true },
+  Callback = function(value42) state.ShotAlertRadius = value42 end,
+})
+
+local combatAddTab = antpocalypseWindow:AddTab({
+  Id = "combat",
+  Title = "Combat",
+  Icon = "crosshair",
+})
+
+local aimbotAddSection = combatAddTab:AddSection({ Title = "Aimbot", Icon = "target" })
+
+aimbotAddSection:AddToggle({
+  Id = "AimEnabled",
+  Title = "Aimbot enabled",
+  Icon = "target",
+  Default = state.AimEnabled,
+  Style = "Switch",
+  Callback = function(value43) state.AimEnabled = value43 end,
+})
+
+aimbotAddSection:AddKeybind({
+  Id = "AimKey",
+  Title = "Aimbot key",
+  Default = Enum.KeyCode.C,
+  Mode = "Hold",
+  Callback = function(value44) aimbotKey = value44 == true end,
+})
+
+aimbotAddSection:AddToggle({
+  Id = "AimUseKey",
+  Title = "Only while key is held",
+  Icon = "keyboard",
+  Default = state.AimUseKey,
+  VisibleWhen = { AimEnabled = true },
+  Callback = function(value45) state.AimUseKey = value45 end,
+})
+
+aimbotAddSection:AddToggle({
+  Id = "SilentAim",
+  Title = "Silent aim (camera stays still)",
+  Icon = "ghost",
+  Default = state.SilentAim,
+  Description = "Patches the aim point inside the game module. Shots land on target, the view stays unchanged.",
+  VisibleWhen = { AimEnabled = true },
+  Callback = function(value46) state.SilentAim = value46 and f27(value46) end,
+})
+
+aimbotAddSection:AddDropdown({
+  Id = "AimPart",
+  Title = "Hit part",
+  Options = { "Head", "HumanoidRootPart", "Torso", "UpperTorso" },
+  Default = state.AimPart,
+  Icon = "crosshair",
+  VisibleWhen = { AimEnabled = true },
+  Callback = function(value47) state.AimPart = value47 end,
+})
+
+aimbotAddSection:AddDropdown({
+  Id = "AimMode",
+  Title = "Target selection",
+  Options = { "Closest to crosshair", "Closest by distance" },
+  Values = { "Screen", "Distance" },
+  Default = "Screen",
+  Icon = "list-filter",
+  VisibleWhen = { AimEnabled = true },
+  Callback = function(value48) state.AimMode = value48 end,
+})
+
+aimbotAddSection:AddSlider({
+  Id = "AimFov",
+  Title = "FOV (radius, px)",
+  Min = 20,
+  Max = 600,
+  Default = state.AimFov,
+  Step = 10,
+  Icon = "circle-dashed",
+  VisibleWhen = { AimEnabled = true },
+  Callback = function(value49) state.AimFov = value49 end,
+})
+
+aimbotAddSection:AddSlider({
+  Id = "AimMaxDist",
+  Title = "Max distance",
+  Min = 50,
+  Max = 3000,
+  Default = state.AimMaxDist,
+  Step = 25,
+  Suffix = " studs",
+  Icon = "ruler",
+  VisibleWhen = { AimEnabled = true },
+  Callback = function(value50) state.AimMaxDist = value50 end,
+})
+
+aimbotAddSection:AddSlider({
+  Id = "AimSmooth",
+  Title = "Smoothing",
+  Min = 0.05,
+  Max = 1,
+  Default = state.AimSmooth,
+  Step = 0.05,
+  Icon = "waves",
+  VisibleWhen = { AimEnabled = true, SilentAim = false },
+  Callback = function(value51) state.AimSmooth = value51 end,
+})
+
+aimbotAddSection:AddToggle({
+  Id = "AimVisibleOnly",
+  Title = "Visible targets only",
+  Icon = "eye-off",
+  Default = state.AimVisibleOnly,
+  VisibleWhen = { AimEnabled = true },
+  Callback = function(value52) state.AimVisibleOnly = value52 end,
+})
+
+aimbotAddSection:AddToggle({
+  Id = "AimTeamCheck",
+  Title = "Skip teammates",
+  Icon = "shield",
+  Default = state.AimTeamCheck,
+  VisibleWhen = { AimEnabled = true },
+  Callback = function(value53) state.AimTeamCheck = value53 end,
+})
+
+aimbotAddSection:AddToggle({
+  Id = "AimPlayers",
+  Title = "Target players",
+  Icon = "users",
+  Default = state.AimPlayers,
+  VisibleWhen = { AimEnabled = true },
+  Callback = function(value54) state.AimPlayers = value54 end,
+})
+
+aimbotAddSection:AddToggle({
+  Id = "AimNpc",
+  Title = "Target NPCs",
+  Icon = "bug",
+  Default = state.AimNpc,
+  VisibleWhen = { AimEnabled = true },
+  Callback = function(value55) state.AimNpc = value55 end,
+})
+
+aimbotAddSection:AddToggle({
+  Id = "FovCircle",
+  Title = "Show FOV circle",
+  Icon = "circle-dashed",
+  Default = state.FovCircle,
+  VisibleWhen = { AimEnabled = true },
+  Callback = function(value56) state.FovCircle = value56 end,
+})
+
+local triggerbotAddSection = combatAddTab:AddSection({ Title = "Triggerbot", Icon = "zap" })
+
+triggerbotAddSection:AddToggle({
+  Id = "TriggerEnabled",
+  Title = "Triggerbot enabled",
+  Icon = "zap",
+  Default = state.TriggerEnabled,
+  Style = "Switch",
+  Callback = function(value57) state.TriggerEnabled = value57 end,
+})
+
+triggerbotAddSection:AddSlider({
+  Id = "TriggerRadius",
+  Title = "Radius from crosshair",
+  Min = 2,
+  Max = 80,
+  Default = state.TriggerRadius,
+  Step = 1,
+  Suffix = " px",
+  Icon = "circle-dot",
+  VisibleWhen = { TriggerEnabled = true, SilentAim = false },
+  Callback = function(value58) state.TriggerRadius = value58 end,
+})
+
+triggerbotAddSection:AddSlider({
+  Id = "TriggerDelay",
+  Title = "Delay between shots",
+  Min = 0.02,
+  Max = 1,
+  Default = state.TriggerDelay,
+  Step = 0.01,
+  Suffix = "s",
+  Icon = "timer",
+  VisibleWhen = { TriggerEnabled = true },
+  Callback = function(value59) state.TriggerDelay = value59 end,
+})
+
+local modifiersAddSection = antpocalypseWindow:AddTab({
+  Id = "weapon",
+  Title = "Weapon",
+  Icon = "sword",
+}):AddSection({
+  Title = "Modifiers",
+  Icon = "wrench",
+})
+
+modifiersAddSection:AddParagraph({
+  Content = "Modifiers patch local weapon configs. Recoil, spread, reload and pumping are computed on the client, so they work. Damage and money are server-side and cannot be changed here.",
+})
+
+modifiersAddSection:AddToggle({
+  Id = "NoRecoil",
+  Title = "No recoil",
+  Icon = "move-horizontal",
+  Default = state.NoRecoil,
+  Style = "Switch",
+  Callback = function(value60) state.NoRecoil = value60 end,
+})
+
+modifiersAddSection:AddToggle({
+  Id = "NoSpread",
+  Title = "No spread",
+  Icon = "focus",
+  Default = state.NoSpread,
+  Style = "Switch",
+  Callback = function(value61) state.NoSpread = value61 end,
+})
+
+modifiersAddSection:AddToggle({
+  Id = "NoPump",
+  Title = "No pumping",
+  Icon = "refresh-cw-off",
+  Default = state.NoPump,
+  Style = "Switch",
+  Callback = function(value62) state.NoPump = value62 end,
+})
+
+modifiersAddSection:AddToggle({
+  Id = "FastReload",
+  Title = "Fast reload",
+  Icon = "timer-reset",
+  Default = state.FastReload,
+  Style = "Switch",
+  Callback = function(value63) state.FastReload = value63 end,
+})
+
+modifiersAddSection:AddToggle({
+  Id = "InfAmmo",
+  Title = "Infinite ammo (local)",
+  Icon = "infinity",
+  Default = state.InfAmmo,
+  Description = "Keeps the local counter full. The server tracks ammo itself and may reject a shot.",
+  Style = "Switch",
+  Callback = function(value64) state.InfAmmo = value64 end,
+})
+
+modifiersAddSection:AddButton({
+  Title = "Revert config patches",
+  Icon = "undo-2",
+  Callback = function() f30() end,
+})
+
+local characterAddSection = antpocalypseWindow:AddTab({
+  Id = "movement",
+  Title = "Movement",
+  Icon = "footprints",
+}):AddSection({
+  Title = "Character",
+  Icon = "person-standing",
+})
+
+characterAddSection:AddToggle({
+  Id = "SpeedEnabled",
+  Title = "Walk speed",
+  Icon = "gauge",
+  Default = state.SpeedEnabled,
+  Style = "Switch",
+  Callback = function(value65) state.SpeedEnabled = value65 end,
+})
+
+characterAddSection:AddSlider({
+  Id = "SpeedValue",
+  Title = "Speed value",
+  Min = 16,
+  Max = 150,
+  Default = state.SpeedValue,
+  Step = 1,
+  Icon = "gauge",
+  VisibleWhen = { SpeedEnabled = true },
+  Callback = function(value66) state.SpeedValue = value66 end,
+})
+
+characterAddSection:AddToggle({
+  Id = "JumpEnabled",
+  Title = "Jump power",
+  Icon = "arrow-up",
+  Default = state.JumpEnabled,
+  Style = "Switch",
+  Callback = function(value67) state.JumpEnabled = value67 end,
+})
+
+characterAddSection:AddSlider({
+  Id = "JumpValue",
+  Title = "Jump value",
+  Min = 50,
+  Max = 250,
+  Default = state.JumpValue,
+  Step = 5,
+  Icon = "arrow-up",
+  VisibleWhen = { JumpEnabled = true },
+  Callback = function(value68) state.JumpValue = value68 end,
+})
+
+characterAddSection:AddToggle({
+  Id = "Noclip",
+  Title = "Noclip",
+  Icon = "ghost",
+  Default = state.Noclip,
+  Style = "Switch",
+  Callback = function(value69)
+    state.Noclip = value69
+
+    if not value69 then
+      f34()
+    end
+  end,
+})
+
+local addSection = antpocalypseWindow:AddTab({
+  Id = "world",
+  Title = "World",
+  Icon = "sun",
+}):AddSection({
+  Title = "Lighting and camera",
+  Icon = "sun",
+})
+
+addSection:AddToggle({
+  Id = "Fullbright",
+  Title = "Fullbright",
+  Icon = "sun",
+  Default = state.Fullbright,
+  Style = "Switch",
+  Callback = function(value70)
+    state.Fullbright = value70
+
+    if value70 then
+      f35()
+    else
+      f37()
+    end
+  end,
+})
+
+addSection:AddToggle({
+  Id = "FovEnabled",
+  Title = "Custom field of view",
+  Icon = "scan",
+  Default = state.FovEnabled,
+  Style = "Switch",
+  Callback = function(value71)
+    state.FovEnabled = value71
+
+    if value71 then
+      f36()
+    else
+      f32()
+    end
+  end,
+})
+
+local liveDataAddSection
+
+do
+  addSection:AddSlider({
+    Id = "Fov",
+    Title = "FOV",
+    Min = 40,
+    Max = 120,
+    Default = state.Fov,
+    Step = 1,
+    Icon = "scan",
+    VisibleWhen = { FovEnabled = true },
+    Callback = function(value72)
+      state.Fov = value72
+      f36()
+    end,
+  })
+
+  local infoAddTab = antpocalypseWindow:AddTab({ Id = "info", Title = "Info", Icon = "activity" })
+
+  local overlayAddSection = infoAddTab:AddSection({
+    Title = "Overlay",
+    Icon = "layout-dashboard",
+  })
+
+  overlayAddSection:AddToggle({
+    Id = "InfoOverlay",
+    Title = "Show overlay",
+    Icon = "layout-dashboard",
+    Default = state.InfoOverlay,
+    Style = "Switch",
+    Callback = function(value73) state.InfoOverlay = value73 end,
+  })
+
+  overlayAddSection:AddToggle({
+    Id = "InfoMoney",
+    Title = "Money in overlay",
+    Icon = "dollar-sign",
+    Default = state.InfoMoney,
+    VisibleWhen = { InfoOverlay = true },
+    Callback = function(value74) state.InfoMoney = value74 end,
+  })
+
+  liveDataAddSection = infoAddTab:AddSection({ Title = "Live data", Icon = "gauge" })
+end
+
+local roundAddStatus = liveDataAddSection:AddStatus({
+  Id = "StatusRound",
+  Title = "Round",
+  Value = "—",
+  Icon = "timer",
+})
+
+local ticketsAddStatus = liveDataAddSection:AddStatus({
+  Id = "StatusTickets",
+  Title = "Tickets",
+  Value = "—",
+  Icon = "ticket",
+})
+
+local moneyAddStatus = liveDataAddSection:AddStatus({
+  Id = "StatusMoney",
+  Title = "Money",
+  Value = "—",
+  Icon = "dollar-sign",
+})
+
+local addStatus = liveDataAddSection:AddStatus({
+  Id = "StatusTeam",
+  Title = "Team and class",
+  Value = "—",
+  Icon = "shield",
+})
+
+liveDataAddSection:AddStatus({
+  Id = "StatusWeapon",
+  Title = "Equipped weapon",
+  Value = "—",
+  Icon = "sword",
+})
+
+local enemiesNearbyAddStatus = liveDataAddSection:AddStatus({
+  Id = "StatusEnemies",
+  Title = "Enemies nearby",
+  Value = "—",
+  Icon = "users",
+})
+
+local networkAddStatus = liveDataAddSection:AddStatus({
+  Id = "StatusNetwork",
+  Title = "Network",
+  Value = "—",
+  Icon = "radio",
+})
+
+local roundEventsAddSection = antpocalypseWindow:AddTab({
+  Id = "alerts",
+  Title = "Alerts",
+  Icon = "bell",
+}):AddSection({
+  Title = "Round events",
+  Icon = "bell-ring",
+})
+
+roundEventsAddSection:AddToggle({
+  Id = "AlertSuperMajor",
+  Title = "SuperMajor summoned",
+  Icon = "crown",
+  Default = state.AlertSuperMajor,
+  Style = "Switch",
+  Callback = function(value75) state.AlertSuperMajor = value75 end,
+})
+
+roundEventsAddSection:AddToggle({
+  Id = "AlertRound",
+  Title = "Round and winner",
+  Icon = "flag",
+  Default = state.AlertRound,
+  Style = "Switch",
+  Callback = function(value76) state.AlertRound = value76 end,
+})
+
+roundEventsAddSection:AddToggle({
+  Id = "AlertCapture",
+  Title = "Enemy on objective",
+  Icon = "map-pin",
+  Default = state.AlertCapture,
+  Style = "Switch",
+  Callback = function(value77) state.AlertCapture = value77 end,
+})
+
+roundEventsAddSection:AddToggle({
+  Id = "AlertDamage",
+  Title = "Damage and deaths",
+  Icon = "heart-crack",
+  Default = state.AlertDamage,
+  Style = "Switch",
+  Callback = function(value78) state.AlertDamage = value78 end,
+})
+
+roundEventsAddSection:AddToggle({
+  Id = "AlertSound",
+  Title = "Alert sound",
+  Icon = "volume-2",
+  Default = state.AlertSound,
+  Style = "Switch",
+  Callback = function(value79) state.AlertSound = value79 end,
+})
+
+do
+  roundEventsAddSection:AddButton({
+    Title = "Test notification",
+    Icon = "bell",
+    Callback = function() f23() end,
+  })
+
+  local capturePointsAddSection = antpocalypseWindow:AddTab({
+    Id = "teleport",
+    Title = "Teleport",
+    Icon = "map-pin",
+  }):AddSection({
+    Title = "Capture points",
+    Icon = "map-pin",
+  })
+
+  local list11 = {}
+
+  local function f41()
+    for _, value80 in ipairs(list11) do
+      pcall(function() value80:Destroy() end)
+    end
+
+    list11 = {}
+    local list12 = f33()
+
+    if #list12 == 0 then
+      capturePointsAddSection:AddParagraph({
+        Content = "No capture points found (round not loaded?).",
+      })
+
+      return
+    end
+
+    for _, value81 in ipairs(list12) do
+      local v44 = list11
+      local v45 = #list11
+      local gsub = value81.name:gsub("Objective_", "")
+
+      v44[v45 + 1] = capturePointsAddSection:AddButton({
+        Title = "To objective " .. gsub,
+        Icon = "crosshair",
+        Callback = function() f16(value81.position, value81.name) end,
+      })
+    end
+  end
+
+  f41()
+
+  capturePointsAddSection:AddDivider({ Title = "Misc" })
+
+  capturePointsAddSection:AddButton({
+    Title = "To my spawn",
+    Icon = "home",
+    Callback = function()
+      local position11 = getPosition()
+
+      if position11 then
+        f16(position11, "spawn")
+      end
+    end,
+  })
+
+  capturePointsAddSection:AddButton({
+    Title = "To nearest enemy",
+    Icon = "swords",
+    Callback = function()
+      local v46, v47 = f28()
+
+      if v46 then
+        f16(v46.Root.Position, string.format("enemy %s (%d studs)", v46.Name, math.floor(v47)))
+      end
+    end,
+  })
+
+  capturePointsAddSection:AddButton({
+    Title = "Refresh point list",
+    Icon = "refresh-cw",
+    Callback = function() f41() end,
+  })
+end
+
+do
+  local weaponStatsAddSection = antpocalypseWindow:AddTab({
+    Id = "weapons",
+    Title = "Arsenal",
+    Icon = "list",
+  }):AddSection({
+    Title = "Weapon stats",
+    Icon = "sword",
+  })
+
+  local addParagraph = weaponStatsAddSection:AddParagraph({
+    Content = "Stats are read directly from the game configs (ReplicatedStorage.Assets.Tools).",
+  })
+
+  local weaponsFoundAddStatus = weaponStatsAddSection:AddStatus({
+    Id = "WeaponCount",
+    Title = "Weapons found",
+    Value = "—",
+    Icon = "list",
+  })
+
+  task.spawn(function()
+    local list13 = f8()
+    local options = {}
+    v42 = {}
+
+    for _, value82 in ipairs(list13) do
+      options[#options + 1] = value82.label
+      v42[value82.label] = value82
+    end
+
+    weaponsFoundAddStatus:SetValue(tostring(#list13))
+
+    if #options == 0 then
+      addParagraph:SetContent("No weapon configs found.")
+      return
+    end
+
+    local weaponAddDropdown = weaponStatsAddSection:AddDropdown({
+      Id = "WeaponPick",
+      Title = "Weapon",
+      Options = options,
+      Searchable = true,
+      Icon = "search",
+      Callback = function(value83) addParagraph:SetContent(f19(v42[value83])) end,
+    })
+
+    addParagraph:SetContent(f19(list13[1]))
+    weaponAddDropdown:SetValue(options[1])
+  end)
+end
+
+local antpocalypseAddSection, diagnosticsAddSection
+
+do
+  local aboutAddTab = antpocalypseWindow:AddTab({ Id = "about", Title = "About", Icon = "info" })
+
+  antpocalypseAddSection = aboutAddTab:AddSection({ Title = "Antpocalypse", Icon = "bug" })
+
+  antpocalypseAddSection:AddParagraph({
+    Content = [[
+Antpocalypse Hub for the game Antpocalypse (PlaceId 116666795477778).
+Everything runs client-side: ESP, bullet tracers, aimbot, triggerbot, weapon modifiers, movement, fullbright, info overlay, alerts, teleports and a weapon browser.]],
+  })
+
+  diagnosticsAddSection = aboutAddTab:AddSection({ Title = "Diagnostics", Icon = "stethoscope" })
+end
+
+local unload
+
+do
+  local executorAddStatus = diagnosticsAddSection:AddStatus({
+    Id = "DiagExecutor",
+    Title = "Executor",
+    Value = "—",
+    Icon = "terminal",
+  })
+
+  local remotesMappedAddStatus = diagnosticsAddSection:AddStatus({
+    Id = "DiagRemote",
+    Title = "Remotes mapped",
+    Value = "—",
+    Icon = "radio",
+  })
+
+  local addStatus2 = diagnosticsAddSection:AddStatus({
+    Id = "DiagTargets",
+    Title = "Targets in range",
+    Value = "—",
+    Icon = "users",
+  })
+
+  local drawingAPIAddStatus = diagnosticsAddSection:AddStatus({
+    Id = "DiagDrawings",
+    Title = "Drawing API",
+    Value = "—",
+    Icon = "pencil-ruler",
+  })
+
+  pcall(function() executorAddStatus:SetValue(tostring(identifyexecutor())) end)
+
+  antpocalypseAddSection:AddButton({
+    Title = "Unload hub",
+    Icon = "power",
+    Variant = "Danger",
+    Confirm = "Unload the hub and revert all changes?",
+    Callback = function() unload() end,
+  })
+
+  local v48, v49 = f11()
+
+  pcall(function()
+    remotesMappedAddStatus:SetValue(string.format("%d / %d", v48 or 0, v49 or 0))
+  end)
+
+  pcall(function() drawingAPIAddStatus:SetValue("missing") end)
+
+  local connect = runService.RenderStepped:Connect(function()
+    if state.EspEnabled then
+      f2("ESP", f22)
+    else
+      for _, value84 in pairs(map4) do
+        f14(value84)
+      end
+
+      for key13, value85 in pairs(map5) do
+        pcall(function() value85:Destroy() end)
+        map5[key13] = nil
+      end
+    end
+
+    if state.BulletTracer then
+      f2("tracers", f21)
+    else
+      f20()
+    end
+
+    if state.InfoOverlay then
+      f2("overlay", f39)
+    else
+      for _, value86 in pairs(map11) do
+        pcall(function() value86.Visible = false end)
+      end
+    end
+
+    if drawing2 then
+      local aimEnabled = state.AimEnabled or state.TriggerEnabled
+
+      local fovCircle = aimEnabled
+      fovCircle = aimEnabled and state.FovCircle and not state.SilentAim
+
+      drawing2.Visible = fovCircle
+
+      if fovCircle then
+        drawing2.Position = Vector2.new(
+          currentCamera.ViewportSize.X / 2, currentCamera.ViewportSize.Y / 2
+        )
+
+        drawing2.Radius = state.AimFov
+      end
+    end
+
+    f2("triggerbot", f31)
+  end)
+
+  runService:BindToRenderStep("AntpocalypseAimbot", Enum.RenderPriority.Camera.Value + 1, function()
+    if state.SilentAim or not f24() then
+      return
+    end
+
+    local v50 = f26()
+
+    if not v50 then
+      return
+    end
+
+    local position12 = currentCamera.CFrame.Position
+    local cframe = CFrame.lookAt(position12, v50.part.Position)
+
+    currentCamera.CFrame = currentCamera.CFrame:Lerp(
+      cframe, math.clamp(state.AimSmooth, 0.02, 1)
+    )
+  end)
+
+  task.spawn(function()
+    while flag do
+      local gameValues2 = getGameValues()
+
+      if gameValues2 then
+        local v51 = f5(gameValues2, "Time", "GameTimeLeft") or 0
+
+        pcall(function()
+          roundAddStatus:SetValue(string.format(
+            "%02d:%02d", math.floor(v51 / 60), math.floor(v51 % 60)
+          ))
+        end)
+
+        local v52 = f5(gameValues2, "Tickets", "RedTeamTickets") or 0
+        local v53 = f5(gameValues2, "Tickets", "BlackTeamTickets") or 0
+
+        pcall(function()
+          ticketsAddStatus:SetValue(string.format("Red %d / Black %d", v52, v53))
+        end)
+      end
+
+      pcall(function()
+        moneyAddStatus:SetValue("$" .. tostring(f13()))
+
+        addStatus:SetValue(string.format(
+          "%s · %s", tostring(getTeam()), tostring(localPlayer:GetAttribute("Class"))
+        ))
+      end)
+
+      if instance then
+        instance:FindFirstChildOfClass("Tool")
+      end
+
+      local position13 = waitForChild2 and waitForChild2.Position
+      local count7 = 0
+
+      if position13 then
+        local team6 = getTeam()
+
+        for _, value87 in ipairs(f4()) do
+          if value87.IsNpc ~= true and (not team6 or value87.Team ~= team6)
+            and (value87.Root.Position - position13).Magnitude <= 400 then
+            count7 = count7 + 1
+          end
+        end
+      end
+
+      pcall(function()
+        enemiesNearbyAddStatus:SetValue(tostring(count7))
+        networkAddStatus:SetValue(string.format("%d events", v48 or 0))
+        addStatus2:SetValue(tostring(#f4()))
+      end)
+
+      task.wait(0.5)
+    end
+  end)
+
+  f40("Antpocalypse Hub", "loaded · " .. tostring(v48 or 0) .. " network events", "Success")
+
+  print("[GirlMaker] Antpocalypse Hub loaded. Remotes: " .. tostring(v48 or 0) .. " / "
+    .. tostring(v49 or 0))
+
+  function unload()
+    if not flag then
+      return
+    end
+
+    flag = false
+    pcall(function() runService:UnbindFromRenderStep("AntpocalypseAimbot") end)
+
+    if connect then
+      pcall(function() connect:Disconnect() end)
+      connect = nil
+    end
+
+    for _, value88 in ipairs(list3) do
+      pcall(function() value88:Disconnect() end)
+    end
+
+    list3 = {}
+    pcall(f20)
+
+    for _, value89 in pairs(map11) do
+      pcall(function() value89:Destroy() end)
+    end
+
+    map11 = {}
+
+    if drawing2 then
+      pcall(function() drawing2:Destroy() end)
+      drawing2 = nil
+    end
+
+    for key14, value90 in pairs(map5) do
+      pcall(function() value90:Destroy() end)
+      map5[key14] = nil
+    end
+
+    pcall(f30)
+    pcall(f34)
+    pcall(f37)
+    pcall(f32)
+    pcall(function() antpAlert:Destroy() end)
+
+    pcall(function()
+      local waitForChild6 = getWaitForChild()
+
+      if waitForChild6 then
+        waitForChild6.WalkSpeed = 16
+        waitForChild6.JumpPower = 50
+      end
+    end)
+
+    pcall(function()
+      _G.AntpNotify = nil
+      antpocalypseWindow:Destroy()
+    end)
+
+    print("[GirlMaker] Antpocalypse Hub unloaded.")
+  end
+
+  _G.Antpocalypse = {
+    Version = "1.0",
+    State = state,
+    UI = antpocalypseWindow,
+    Unload = unload,
+    GetTargets = f4,
+    TeleportTo = f16,
+    Stats = function()
+      local drawnBoxes = 0
+
+      for _, value91 in pairs(map4) do
+        if value91.box and value91.box.Visible then
+          drawnBoxes = drawnBoxes + 1
+        end
+      end
+
+      local chams = 0
+
+      for _ in pairs(map5) do
+        chams = chams + 1
+      end
+
+      local list14 = f4()
+      local team7 = getTeam()
+      local enemies = 0
+
+      for _, value92 in ipairs(list14) do
+        if value92.IsNpc ~= true and (not team7 or value92.Team ~= team7) then
+          enemies = enemies + 1
+        end
+      end
+
+      return {
+        Targets = #list14,
+        Enemies = enemies,
+        DrawnBoxes = drawnBoxes,
+        Chams = chams,
+        Tracers = #list5,
+        Remotes = v48,
+        Team = team7,
+        Class = localPlayer:GetAttribute("Class"),
+        Money = f13(),
+        AimTarget = target and target.Name or nil,
+        SilentAim = state.SilentAim,
+        Esp = state.EspEnabled,
+      }
+    end,
+  }
+end
+
+print("[GirlMaker] API: _G.Antpocalypse (State, Stats, Unload)")
+
+
