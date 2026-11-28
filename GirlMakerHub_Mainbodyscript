@@ -1,0 +1,1788 @@
+-- GirlMaker | Revenant Protocol — Multi Tool
+-- Place: 98522033707405 | Game: 10505622541 (Revenant Protocol, IronSight Studios)
+--  Hub: GirlMaker | Logo: GirlMaker | Theme: Velvet
+--
+-- Why the code looks the way it does:
+--   * Zombies are plain R6 models inside workspace.Zombies with a real Humanoid, so ESP and
+--     targeting only need the folder, not a tag. ZombieType separates NormalZombie from Crawler,
+--     and Crawler walks on the ceiling, which is why it gets its own colour.
+--   * The aimbot turns the CAMERA and never hooks the game's shot code. The gun raycasts from
+--     the camera, so a camera that looks at the head produces a headshot on the game's own path:
+--     ammo, recoil, spread and reload stay the game's business. A silent-aim style replacement
+--     would need the fire closure, and this game builds it inside each Tool (ClientGunSetup), so
+--     there is nothing stable to hook: camera aim is the honest way in.
+--   * Humanoid.WalkSpeed is rewritten by WalkspeedManager, therefore the speed is refreshed every
+--     frame after the game's own writes and read back to prove it stuck. No metatable hooks: a
+--     broken __namecall hook costs the whole client, which is not a price worth paying for speed.
+--   * The game keeps UserInputService.MouseBehavior on LockCenter, so the hub window cannot be
+--     clicked while a round is running. Every important toggle also has a hotkey, and the cursor
+--     unlock is best effort: it re-applies Default after the game's own write instead of replacing
+--     the write.
+--   * SessionRecorder is active on this place (ReplicatedStorage.SessionRecorder), so gameplay is
+--     recorded. Nothing here spoofs the server: teleports, clicks and key presses are the same
+--     input the player produces.
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+
+local LOCAL_PLAYER = Players.LocalPlayer
+local LIBRARY_URL = "https://raw.githubusercontent.com/neirosetiplus71-cpu/bebe/refs/heads/main/LIBRARY_Hub_GirlMaker"
+local RENDER_PREFIX = "GirlMakerRevenant"
+local SESSION_KEY = "__GirlMakerRevenant"
+
+local ZOMBIE_FOLDER = "Zombies"
+
+---------------------------------------------------------------------
+-- Library
+---------------------------------------------------------------------
+
+local loaded, Airflow = pcall(function()
+	return loadstring(game:HttpGet(LIBRARY_URL))()
+end)
+
+if not loaded or type(Airflow) ~= "table" then
+	return warn("[GirlMaker] Airflow UI failed to load")
+end
+
+-- SetLogo rewrites the global Assets.Logo, so it has to run before CreateWindow.
+pcall(function()
+	Airflow:SetLogo("GirlMaker")
+end)
+
+pcall(function()
+	Airflow:SetDefaultTheme("Velvet")
+end)
+
+---------------------------------------------------------------------
+-- Single instance
+---------------------------------------------------------------------
+
+local previous = getgenv and getgenv()[SESSION_KEY]
+if type(previous) == "table" and type(previous.Destroy) == "function" then
+	pcall(previous.Destroy)
+end
+
+local Session = {
+	-- combat
+	aimEnabled = false,
+	autoShoot = false,
+	aimPart = "Head",
+	aimFov = 220,
+	aimSmooth = 14,
+	visibleOnly = true,
+	ignoreCorpses = true,
+	fireInterval = 0.14,
+	nextFireAt = 0,
+	autoReload = true,
+	nextReloadAt = 0,
+	shots = 0,
+	target = nil,
+	-- visuals
+	espZombies = true,
+	espCrawler = true,
+	espLoot = true,
+	espNames = true,
+	espHealth = true,
+	espDistance = true,
+	tracers = false,
+	fullbright = false,
+	freeCursor = true,
+	-- survival
+	walkEnabled = false,
+	walkSpeed = 40,
+	jumpEnabled = false,
+	jumpPower = 90,
+	infiniteJump = false,
+	flyEnabled = false,
+	flySpeed = 60,
+	antiVoid = false,
+	infiniteStamina = false,
+	-- farm
+	autoLoot = false,
+	lootRadius = 60,
+	lootTeleport = true,
+	nextLootAt = 0,
+	looted = {},
+	-- bookkeeping
+	destroyed = false,
+	safePosition = nil,
+	startKills = nil,
+}
+
+local Log -- assigned after the Visuals tab exists
+local Window -- assigned after the window exists
+local Flags = {}
+
+---------------------------------------------------------------------
+-- Character helpers
+---------------------------------------------------------------------
+
+local function getCharacter()
+	local character = LOCAL_PLAYER.Character
+	if character and character.Parent then
+		return character
+	end
+	return nil
+end
+
+local function getHumanoid()
+	local character = getCharacter()
+	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+	if humanoid and humanoid.Health > 0 then
+		return humanoid
+	end
+	return nil
+end
+
+local function getRoot()
+	local character = getCharacter()
+	return character and character:FindFirstChild("HumanoidRootPart") or nil
+end
+
+local function logEvent(text)
+	if not Log then
+		return
+	end
+	pcall(function()
+		Log:Push(text)
+	end)
+end
+
+local function notify(title, content)
+	if not Window then
+		return
+	end
+	pcall(function()
+		Window:Notify({
+			Title = title,
+			Content = content,
+			Duration = 3,
+		})
+	end)
+end
+
+-- Elements in this library are built by a factory that attaches its own Set method, but the
+-- exact signature differs between builds, so every status write goes through this wrapper.
+local function setStatus(status, value)
+	if not status then
+		return
+	end
+	if type(status.Set) == "function" then
+		local ok = pcall(status.Set, status, value)
+		if ok then
+			return
+		end
+	end
+	pcall(function()
+		status.Value = value
+	end)
+end
+
+local function distanceTo(part)
+	local root = getRoot()
+	if not (root and part) then
+		return math.huge
+	end
+	local delta = part.Position - root.Position
+	return math.sqrt(delta.X * delta.X + delta.Y * delta.Y + delta.Z * delta.Z)
+end
+
+---------------------------------------------------------------------
+-- Zombies
+---------------------------------------------------------------------
+
+local function getZombieFolder()
+	return workspace:FindFirstChild(ZOMBIE_FOLDER)
+end
+
+local function getZombies()
+	local folder = getZombieFolder()
+	if not folder then
+		return {}
+	end
+	return folder:GetChildren()
+end
+
+local function getZombieHumanoid(zombie)
+	local humanoid = zombie and zombie:FindFirstChildOfClass("Humanoid")
+	if humanoid and humanoid.Parent then
+		return humanoid
+	end
+	return nil
+end
+
+local function isAliveZombie(zombie)
+	if not zombie or not zombie.Parent then
+		return false
+	end
+	if zombie:GetAttribute("IsZombieCorpse") == true then
+		return false
+	end
+	local humanoid = getZombieHumanoid(zombie)
+	return humanoid ~= nil and humanoid.Health > 0
+end
+
+local function isCrawler(zombie)
+	return zombie and zombie:GetAttribute("ZombieType") == "Crawler"
+end
+
+local function hasLoot(zombie)
+	if not zombie then
+		return false
+	end
+	if zombie:GetAttribute("HasZombieLootDuffel") == true then
+		return true
+	end
+	local state = zombie:GetAttribute("ZombieLootState")
+	return state == "Searchable" and zombie:GetAttribute("ZombieLootSearched") ~= true
+end
+
+local function zombieLabel(zombie)
+	local kind = zombie:GetAttribute("ZombieType") or "Zombie"
+	if kind == "NormalZombie" then
+		kind = "Zombie"
+	end
+	return kind
+end
+
+local function zombieAimPart(zombie, partName)
+	if not zombie then
+		return nil
+	end
+	if partName == "Torso" then
+		return zombie:FindFirstChild("Torso") or zombie:FindFirstChild("UpperTorso") or zombie:FindFirstChild("Head")
+	end
+	if partName == "Root" then
+		return zombie:FindFirstChild("HumanoidRootPart") or zombie:FindFirstChild("RootPart")
+	end
+	return zombie:FindFirstChild(partName) or zombie:FindFirstChild("Head")
+end
+
+-- Screen angle between the camera forward vector and the target. Arithmetic instead of
+-- Vector3:Dot keeps the per-frame cost at a few multiplications.
+local function screenAngle(camera, position)
+	local look = camera.CFrame.LookVector
+	local origin = camera.CFrame.Position
+	local dx, dy, dz = position.X - origin.X, position.Y - origin.Y, position.Z - origin.Z
+	local length = math.sqrt(dx * dx + dy * dy + dz * dz)
+	if length < 0.01 then
+		return 0, 0
+	end
+	local dot = (dx * look.X + dy * look.Y + dz * look.Z) / length
+	dot = math.clamp(dot, -1, 1)
+	return math.deg(math.acos(dot)), length
+end
+
+local function findTarget()
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return nil, nil
+	end
+
+	local best, bestAngle, bestPart = nil, math.huge, nil
+	local halfFov = Session.aimFov / 2
+	local params
+	if Session.visibleOnly then
+		params = RaycastParams.new()
+		params.FilterType = Enum.RaycastFilterType.Exclude
+		local character = getCharacter()
+		params.FilterDescendantsInstances = character and { character } or {}
+	end
+
+	for _, zombie in ipairs(getZombies()) do
+		if not Session.ignoreCorpses or isAliveZombie(zombie) then
+			local part = zombieAimPart(zombie, Session.aimPart)
+			if part then
+				local angle = screenAngle(camera, part.Position)
+				if angle <= halfFov and angle < bestAngle then
+					local allowed = true
+					if params then
+						local origin = camera.CFrame.Position
+						local delta = part.Position - origin
+						local result = workspace:Raycast(origin, delta, params)
+						allowed = (not result) or result.Instance:IsDescendantOf(zombie)
+					end
+					if allowed then
+						best, bestAngle, bestPart = zombie, angle, part
+					end
+				end
+			end
+		end
+	end
+
+	return best, bestPart
+end
+
+---------------------------------------------------------------------
+-- Combat
+---------------------------------------------------------------------
+
+local function getEquippedTool()
+	local character = getCharacter()
+	return character and character:FindFirstChildWhichIsA("Tool") or nil
+end
+
+local function getMagAmmo(tool)
+	local values = tool and tool:FindFirstChild("WeaponValues")
+	local mag = values and values:FindFirstChild("CurrentMagAmmo")
+	return mag and mag.Value or nil
+end
+
+local function reloadKey()
+	local key = LOCAL_PLAYER:GetAttribute("RPSetting_BindReload")
+	if type(key) == "string" and key ~= "" then
+		return key
+	end
+	return "R"
+end
+
+local function aimCamera()
+	local camera = workspace.CurrentCamera
+	if not (camera and Session.target) then
+		return
+	end
+
+	local part = zombieAimPart(Session.target, Session.aimPart)
+	if not part then
+		return
+	end
+
+	local position = part.Position
+	local origin = camera.CFrame.Position
+	local dx, dy, dz = position.X - origin.X, position.Y - origin.Y, position.Z - origin.Z
+	if (dx * dx + dy * dy + dz * dz) < 0.04 then
+		return
+	end
+
+	local desired = CFrame.lookAt(origin, position)
+	local alpha = math.clamp(1 / math.max(Session.aimSmooth, 1), 0.02, 1)
+	camera.CFrame = camera.CFrame:Lerp(desired, alpha)
+end
+
+local function stepAutoShoot()
+	local now = os.clock()
+
+	-- A click that lands on the hub window presses its own widgets, so the window steps aside
+	-- while the trigger is held down.
+	if Window and Window.Open == true and Window.Minimized ~= true then
+		pcall(function()
+			Window:Minimize()
+		end)
+		return
+	end
+
+	local tool = getEquippedTool()
+	if tool and Session.autoReload and now >= Session.nextReloadAt then
+		local ammo = getMagAmmo(tool)
+		if ammo ~= nil and ammo <= 0 then
+			Session.nextReloadAt = now + 1
+			local pressed = pcall(function()
+				keypress(reloadKey())
+			end)
+			if pressed then
+				logEvent("<Muted>Reload sent</Muted>")
+			end
+			return
+		end
+	end
+
+	if now < Session.nextFireAt then
+		return
+	end
+	Session.nextFireAt = now + Session.fireInterval
+
+	if type(mouse1click) ~= "function" then
+		return
+	end
+	Session.shots += 1
+	pcall(mouse1click)
+end
+
+local function stepCombat()
+	if Session.aimEnabled then
+		local target, part = findTarget()
+		Session.target = part and target or nil
+	else
+		Session.target = nil
+	end
+
+	-- The camera itself is written in the render step, after the game's camera module.
+	if Session.autoShoot then
+		if Session.target or not Session.aimEnabled then
+			stepAutoShoot()
+		end
+	end
+end
+
+---------------------------------------------------------------------
+-- Visuals: ESP
+---------------------------------------------------------------------
+
+local espFolder = Instance.new("Folder")
+espFolder.Name = RENDER_PREFIX .. "Esp"
+espFolder.Parent = gethui and gethui() or game:GetService("CoreGui")
+
+local espEntries = {}
+
+local COLOR_ZOMBIE = Color3.fromRGB(214, 72, 72)
+local COLOR_CRAWLER = Color3.fromRGB(176, 108, 255)
+local COLOR_LOOT = Color3.fromRGB(120, 220, 140)
+
+local function createEspEntry(zombie)
+	local highlight = Instance.new("Highlight")
+	highlight.Name = RENDER_PREFIX .. "Highlight"
+	highlight.Adornee = zombie
+	highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+	highlight.FillTransparency = 0.7
+	highlight.OutlineTransparency = 0
+	highlight.Parent = espFolder
+
+	local billboard = Instance.new("BillboardGui")
+	billboard.Name = RENDER_PREFIX .. "Label"
+	billboard.Size = UDim2.fromOffset(190, 44)
+	billboard.StudsOffset = Vector3.new(0, 2.4, 0)
+	billboard.AlwaysOnTop = true
+	billboard.MaxDistance = 800
+	billboard.Adornee = zombie
+	billboard.Parent = espFolder
+
+	local label = Instance.new("TextLabel")
+	label.Name = "Text"
+	label.BackgroundTransparency = 1
+	label.Size = UDim2.fromScale(1, 1)
+	label.Font = Enum.Font.GothamMedium
+	label.TextSize = 13
+	label.TextColor3 = Color3.fromRGB(240, 240, 240)
+	label.TextStrokeTransparency = 0.4
+	label.TextStrokeColor3 = Color3.fromRGB(0, 0, 0)
+	label.Text = ""
+	label.Parent = billboard
+
+	local line = nil
+	if type(Drawing) == "table" and Session.tracers then
+		local ok, created = pcall(function()
+			local dl = Drawing.new("Line")
+			dl.Thickness = 1.5
+			dl.Transparency = 0.85
+			dl.Visible = false
+			return dl
+		end)
+		if ok then
+			line = created
+		end
+	end
+
+	espEntries[zombie] = {
+		highlight = highlight,
+		billboard = billboard,
+		label = label,
+		line = line,
+	}
+	return espEntries[zombie]
+end
+
+local function destroyEspEntry(zombie)
+	local entry = espEntries[zombie]
+	if not entry then
+		return
+	end
+	pcall(function()
+		entry.highlight:Destroy()
+	end)
+	pcall(function()
+		entry.billboard:Destroy()
+	end)
+	if entry.line then
+		pcall(function()
+			entry.line:Remove()
+		end)
+	end
+	espEntries[zombie] = nil
+end
+
+local function clearEsp()
+	for zombie in pairs(espEntries) do
+		destroyEspEntry(zombie)
+	end
+end
+
+local function espActive()
+	return Session.espZombies or Session.espLoot
+end
+
+local function refreshEsp()
+	if not espActive() then
+		clearEsp()
+		return
+	end
+
+	local camera = workspace.CurrentCamera
+	local zombies = getZombies()
+	local seen = {}
+
+	for _, zombie in ipairs(zombies) do
+		local loot = hasLoot(zombie)
+		local crawler = isCrawler(zombie)
+		local wanted = Session.espZombies and (Session.espCrawler or not crawler) or false
+		if not wanted and Session.espLoot and loot then
+			wanted = true
+		end
+
+		if wanted and isAliveZombie(zombie) then
+			seen[zombie] = true
+			local entry = espEntries[zombie] or createEspEntry(zombie)
+
+			local color = crawler and COLOR_CRAWLER or COLOR_ZOMBIE
+			if loot then
+				color = COLOR_LOOT
+			end
+			entry.highlight.FillColor = color
+			entry.highlight.OutlineColor = color
+
+			local humanoid = getZombieHumanoid(zombie)
+			local parts = {}
+			if Session.espNames then
+				table.insert(parts, zombieLabel(zombie) .. (loot and " [LOOT]" or ""))
+			end
+			if Session.espHealth and humanoid then
+				table.insert(parts, string.format("%d HP", math.ceil(humanoid.Health)))
+			end
+			if Session.espDistance then
+				local distance = distanceTo(zombie:FindFirstChild("Head") or zombie:FindFirstChild("HumanoidRootPart"))
+				if distance < math.huge then
+					table.insert(parts, string.format("%dm", math.floor(distance)))
+				end
+			end
+			entry.label.Text = table.concat(parts, "  ")
+			entry.billboard.Adornee = zombie:FindFirstChild("Head") or zombie
+			entry.billboard.Enabled = #parts > 0
+
+			if entry.line then
+				local part = zombie:FindFirstChild("Head") or zombie:FindFirstChild("HumanoidRootPart")
+				local onScreen, screenPosition = false, Vector2.new()
+				if camera and part then
+					onScreen, screenPosition = camera:WorldToViewportPoint(part.Position)
+				end
+				entry.line.Visible = Session.tracers and onScreen == true
+				if entry.line.Visible then
+					entry.line.From = Vector2.new(camera.ViewportSize.X / 2, camera.ViewportSize.Y)
+					entry.line.To = Vector2.new(screenPosition.X, screenPosition.Y)
+					entry.line.Color = color
+				end
+			end
+		elseif espEntries[zombie] then
+			destroyEspEntry(zombie)
+		end
+	end
+
+	for zombie in pairs(espEntries) do
+		if not seen[zombie] then
+			destroyEspEntry(zombie)
+		end
+	end
+end
+
+---------------------------------------------------------------------
+-- Visuals: fullbright
+---------------------------------------------------------------------
+
+local lightingBackup = nil
+
+local function applyFullbright(enabled)
+	if enabled then
+		if not lightingBackup then
+			lightingBackup = {
+				brightness = Lighting.Brightness,
+				clockTime = Lighting.ClockTime,
+				ambient = Lighting.Ambient,
+				outdoorAmbient = Lighting.OutdoorAmbient,
+				fogEnd = Lighting.FogEnd,
+				globalShadows = Lighting.GlobalShadows,
+			}
+			local atmosphere = Lighting:FindFirstChildOfClass("Atmosphere")
+			if atmosphere then
+				-- Atmosphere has no Enabled property in this engine version, only Density.
+				lightingBackup.atmosphere = atmosphere
+				lightingBackup.atmosphereDensity = atmosphere.Density
+			end
+		end
+		Lighting.Brightness = 3
+		Lighting.ClockTime = 14
+		Lighting.Ambient = Color3.fromRGB(190, 190, 190)
+		Lighting.OutdoorAmbient = Color3.fromRGB(190, 190, 190)
+		Lighting.GlobalShadows = false
+		Lighting.FogEnd = 100000
+		if lightingBackup.atmosphere then
+			lightingBackup.atmosphere.Density = 0
+		end
+	elseif lightingBackup then
+		pcall(function()
+			Lighting.Brightness = lightingBackup.brightness
+			Lighting.ClockTime = lightingBackup.clockTime
+			Lighting.Ambient = lightingBackup.ambient
+			Lighting.OutdoorAmbient = lightingBackup.outdoorAmbient
+			Lighting.FogEnd = lightingBackup.fogEnd
+			Lighting.GlobalShadows = lightingBackup.globalShadows
+			if lightingBackup.atmosphere then
+				lightingBackup.atmosphere.Density = lightingBackup.atmosphereDensity
+			end
+		end)
+		lightingBackup = nil
+	end
+end
+
+---------------------------------------------------------------------
+-- Survival
+---------------------------------------------------------------------
+
+local flyAttachment = nil
+local flyVelocity = nil
+
+local function stopFly()
+	if flyVelocity then
+		pcall(function()
+			flyVelocity:Destroy()
+		end)
+		flyVelocity = nil
+	end
+	if flyAttachment then
+		pcall(function()
+			flyAttachment:Destroy()
+		end)
+		flyAttachment = nil
+	end
+	local humanoid = getHumanoid()
+	if humanoid then
+		humanoid.PlatformStand = false
+	end
+end
+
+local function startFly()
+	local humanoid = getHumanoid()
+	local root = getRoot()
+	if not (humanoid and root) then
+		return false
+	end
+
+	stopFly()
+
+	flyAttachment = Instance.new("Attachment")
+	flyAttachment.Name = RENDER_PREFIX .. "Fly"
+	flyAttachment.Parent = root
+
+	flyVelocity = Instance.new("LinearVelocity")
+	flyVelocity.Name = RENDER_PREFIX .. "Fly"
+	flyVelocity.Attachment0 = flyAttachment
+	flyVelocity.MaxForce = math.huge
+	flyVelocity.VelocityConstraintMode = Enum.VelocityConstraintMode.Vector
+	flyVelocity.VectorVelocity = Vector3.zero
+	flyVelocity.Parent = root
+
+	humanoid.PlatformStand = true
+	return true
+end
+
+local function flyDirection()
+	local camera = workspace.CurrentCamera
+	if not camera then
+		return Vector3.zero
+	end
+
+	local look = camera.CFrame.LookVector
+	local right = camera.CFrame.RightVector
+	local direction = Vector3.zero
+
+	if UserInputService:IsKeyDown(Enum.KeyCode.W) then
+		direction += look
+	end
+	if UserInputService:IsKeyDown(Enum.KeyCode.S) then
+		direction -= look
+	end
+	if UserInputService:IsKeyDown(Enum.KeyCode.D) then
+		direction += right
+	end
+	if UserInputService:IsKeyDown(Enum.KeyCode.A) then
+		direction -= right
+	end
+	if UserInputService:IsKeyDown(Enum.KeyCode.Space) then
+		direction += Vector3.yAxis
+	end
+	if UserInputService:IsKeyDown(Enum.KeyCode.LeftControl) then
+		direction -= Vector3.yAxis
+	end
+
+	if direction.Magnitude > 0 then
+		direction = direction.Unit
+	end
+	return direction
+end
+
+local function applyJump()
+	local humanoid = getHumanoid()
+	if not humanoid then
+		return
+	end
+	if Session.jumpEnabled then
+		humanoid.UseJumpPower = true
+		humanoid.JumpPower = Session.jumpPower
+	else
+		humanoid.UseJumpPower = true
+		humanoid.JumpPower = 50
+	end
+end
+
+local function stepSurvival()
+	local humanoid = getHumanoid()
+	local root = getRoot()
+
+	if humanoid and Session.walkEnabled then
+		-- WalkspeedManager writes the walking speed every frame; writing after it in the same
+		-- frame is enough for the physics step and costs nothing when the toggle is off.
+		humanoid.WalkSpeed = Session.walkSpeed
+	end
+
+	if Session.infiniteStamina and humanoid then
+		local stats = game:GetService("ReplicatedStorage"):FindFirstChild("PlayerStats")
+		local mine = stats and stats:FindFirstChild(LOCAL_PLAYER.Name)
+		local states = mine and mine:FindFirstChild("CharacterStates")
+		local stamina = states and states:FindFirstChild("Stamina")
+		if stamina then
+			stamina.Value = 100
+		end
+	end
+
+	if Session.flyEnabled and flyVelocity then
+		flyVelocity.VectorVelocity = flyDirection() * Session.flySpeed
+	end
+
+	if root then
+		if Session.antiVoid and root.Position.Y < -60 and Session.safePosition then
+			root.CFrame = CFrame.new(Session.safePosition)
+			logEvent("<Success>Void rescue</Success>")
+		elseif root.Position.Y > 0 then
+			Session.safePosition = root.Position
+		end
+	end
+end
+
+---------------------------------------------------------------------
+-- Farm
+---------------------------------------------------------------------
+
+local function interactKey()
+	local key = LOCAL_PLAYER:GetAttribute("RPSetting_BindInteract")
+	if type(key) == "string" and key ~= "" then
+		return key
+	end
+	return "E"
+end
+
+local function nearestLootable()
+	local best, bestDistance = nil, math.huge
+	for _, zombie in ipairs(getZombies()) do
+		if hasLoot(zombie) then
+			local part = zombie:FindFirstChild("HumanoidRootPart") or zombie:FindFirstChild("Head")
+			if part then
+				local distance = distanceTo(part)
+				if distance < bestDistance and distance <= Session.lootRadius then
+					best, bestDistance = zombie, distance
+				end
+			end
+		end
+	end
+	return best, bestDistance
+end
+
+local function stepFarm()
+	if not Session.autoLoot then
+		return
+	end
+
+	local now = os.clock()
+	if now < Session.nextLootAt then
+		return
+	end
+
+	local zombie, distance = nearestLootable()
+	if not zombie then
+		return
+	end
+	if Session.looted[zombie] then
+		return
+	end
+
+	local root = getRoot()
+	local part = zombie:FindFirstChild("HumanoidRootPart") or zombie:FindFirstChild("Head")
+	if not (root and part) then
+		return
+	end
+
+	if distance > 6 then
+		if not Session.lootTeleport then
+			return
+		end
+		Session.nextLootAt = now + 0.6
+		local offset = Vector3.new(3, 0, 3)
+		pcall(function()
+			root.CFrame = CFrame.new(part.Position + offset)
+		end)
+		return
+	end
+
+	Session.nextLootAt = now + 0.35
+	pcall(function()
+		keypress(interactKey())
+	end)
+	local humanoid = getZombieHumanoid(zombie)
+	if humanoid and humanoid.Health <= 0 then
+		Session.looted[zombie] = true
+	end
+end
+
+---------------------------------------------------------------------
+-- Cursor and hotkeys
+---------------------------------------------------------------------
+
+-- The game writes LockCenter back on its own schedule. Re-applying Default right before the
+-- frame is rendered is the only way to keep the cursor usable without replacing the game's write.
+local function stepCursor()
+	if not Session.freeCursor then
+		return
+	end
+	if not (Window and Window.Open == true and Window.Minimized ~= true) then
+		return
+	end
+	if UserInputService.MouseBehavior ~= Enum.MouseBehavior.Default then
+		UserInputService.MouseBehavior = Enum.MouseBehavior.Default
+	end
+	if not UserInputService.MouseIconEnabled then
+		UserInputService.MouseIconEnabled = true
+	end
+end
+
+---------------------------------------------------------------------
+-- Window
+---------------------------------------------------------------------
+
+Window = Airflow:CreateWindow({
+	Name = "GirlMaker",
+	LoadingSubtitle = "Revenant Protocol — multi tool",
+	ToggleUIKeybind = "RightControl",
+	Size = UDim2.fromOffset(860, 570),
+	Backdrop = { Weather = "Fireflies", Tint = 0.35 },
+	ConfigurationSaving = { Enabled = true, FolderName = "GirlMakerRevenant" },
+	Home = {
+		Title = "GirlMaker",
+		Welcome = "Revenant Protocol, ",
+		Tier = "v1.0",
+		Stats = { "Players", "FPS", "Ping" },
+	},
+})
+
+local CombatTab = Window:CreateTab({ Name = "Combat", Icon = "crosshair" })
+local VisualsTab = Window:CreateTab({ Name = "Visuals", Icon = "eye" })
+local SurvivalTab = Window:CreateTab({ Name = "Survival", Icon = "footprints" })
+local FarmTab = Window:CreateTab({ Name = "Farm", Icon = "package" })
+local InfoTab = Window:CreateTab({ Name = "Info", Icon = "info" })
+
+local AimBox = CombatTab:CreateGroupbox({ Name = "Aimbot", Side = "Left" })
+local TriggerBox = CombatTab:CreateGroupbox({ Name = "Trigger", Side = "Right" })
+
+local ZombieEspBox = VisualsTab:CreateGroupbox({ Name = "Zombies", Side = "Left" })
+local WorldBox = VisualsTab:CreateGroupbox({ Name = "World", Side = "Right" })
+
+local MoveBox = SurvivalTab:CreateGroupbox({ Name = "Movement", Side = "Left" })
+local SafetyBox = SurvivalTab:CreateGroupbox({ Name = "Safety", Side = "Right" })
+
+local LootBox = FarmTab:CreateGroupbox({ Name = "Loot", Side = "Left" })
+local TravelBox = FarmTab:CreateGroupbox({ Name = "Travel", Side = "Right" })
+
+local AboutBox = InfoTab:CreateGroupbox({ Name = "About", Side = "Left" })
+local SessionBox = InfoTab:CreateGroupbox({ Name = "Session", Side = "Right" })
+
+---------------------------------------------------------------------
+-- Combat controls
+---------------------------------------------------------------------
+
+local AimToggle, AutoShootToggle, EspToggle, FullbrightToggle
+
+AimToggle = AimBox:CreateToggle({
+	Name = "Aimbot",
+	CurrentValue = false,
+	Flag = "AimbotEnabled",
+	Callback = function(enabled)
+		Session.aimEnabled = enabled
+		logEvent(enabled and "<Success>Aimbot on</Success>" or "<Muted>Aimbot off</Muted>")
+	end,
+})
+
+AimBox:CreateDropdown({
+	Name = "Aim part",
+	Options = { "Head", "Torso", "Root" },
+	CurrentOption = "Head",
+	Flag = "AimPart",
+	Callback = function(option)
+		Session.aimPart = option
+	end,
+})
+
+AimBox:CreateSlider({
+	Name = "Field of view",
+	Range = { 20, 900 },
+	Increment = 10,
+	Suffix = " px",
+	CurrentValue = 220,
+	Flag = "AimFov",
+	Callback = function(value)
+		Session.aimFov = value
+	end,
+})
+
+AimBox:CreateSlider({
+	Name = "Smoothness",
+	Range = { 1, 40 },
+	Increment = 1,
+	CurrentValue = 14,
+	Flag = "AimSmooth",
+	Callback = function(value)
+		Session.aimSmooth = value
+	end,
+})
+
+AimBox:CreateToggle({
+	Name = "Visible only",
+	CurrentValue = true,
+	Flag = "AimVisible",
+	Callback = function(enabled)
+		Session.visibleOnly = enabled
+	end,
+})
+
+AimBox:CreateToggle({
+	Name = "Ignore corpses",
+	CurrentValue = true,
+	Flag = "AimCorpses",
+	Callback = function(enabled)
+		Session.ignoreCorpses = enabled
+	end,
+})
+
+AutoShootToggle = TriggerBox:CreateToggle({
+	Name = "Auto shoot",
+	CurrentValue = false,
+	Flag = "AutoShoot",
+	Callback = function(enabled)
+		Session.autoShoot = enabled
+		if enabled and Window then
+			pcall(function()
+				Window:Minimize()
+			end)
+		end
+		logEvent(enabled and "<Success>Trigger on</Success>" or "<Muted>Trigger off</Muted>")
+	end,
+})
+
+TriggerBox:CreateSlider({
+	Name = "Fire rate",
+	Range = { 0.05, 0.7 },
+	Increment = 0.01,
+	Suffix = " s",
+	CurrentValue = 0.14,
+	Flag = "FireInterval",
+	Callback = function(value)
+		Session.fireInterval = value
+	end,
+})
+
+TriggerBox:CreateToggle({
+	Name = "Auto reload",
+	CurrentValue = true,
+	Flag = "AutoReload",
+	Callback = function(enabled)
+		Session.autoReload = enabled
+	end,
+})
+
+local TargetStatus = TriggerBox:CreateStatus({
+	Name = "Target",
+	Style = "Row",
+	Pin = true,
+	Value = "<Muted>None</Muted>",
+})
+
+local TargetHealthStatus = TriggerBox:CreateStatus({
+	Name = "Health",
+	Style = "Row",
+	Value = "<Muted>—</Muted>",
+})
+
+local TargetDistanceStatus = TriggerBox:CreateStatus({
+	Name = "Distance",
+	Style = "Row",
+	Value = "<Muted>—</Muted>",
+})
+
+local ShotsStatus = TriggerBox:CreateStatus({
+	Name = "Clicks",
+	Style = "Row",
+	Value = "0",
+})
+
+---------------------------------------------------------------------
+-- Visuals controls
+---------------------------------------------------------------------
+
+EspToggle = ZombieEspBox:CreateToggle({
+	Name = "Zombie ESP",
+	CurrentValue = true,
+	Flag = "ZombieEsp",
+	Callback = function(enabled)
+		Session.espZombies = enabled
+		if not enabled then
+			clearEsp()
+		end
+		logEvent(enabled and "<Success>ESP on</Success>" or "<Muted>ESP off</Muted>")
+	end,
+})
+
+ZombieEspBox:CreateToggle({
+	Name = "Crawler highlight",
+	CurrentValue = true,
+	Flag = "CrawlerEsp",
+	Callback = function(enabled)
+		Session.espCrawler = enabled
+	end,
+})
+
+ZombieEspBox:CreateToggle({
+	Name = "Loot ESP",
+	CurrentValue = true,
+	Flag = "LootEsp",
+	Callback = function(enabled)
+		Session.espLoot = enabled
+		if not enabled then
+			clearEsp()
+		end
+	end,
+})
+
+ZombieEspBox:CreateToggle({
+	Name = "Names",
+	CurrentValue = true,
+	Flag = "EspNames",
+	Callback = function(enabled)
+		Session.espNames = enabled
+	end,
+})
+
+ZombieEspBox:CreateToggle({
+	Name = "Health",
+	CurrentValue = true,
+	Flag = "EspHealth",
+	Callback = function(enabled)
+		Session.espHealth = enabled
+	end,
+})
+
+ZombieEspBox:CreateToggle({
+	Name = "Distance",
+	CurrentValue = true,
+	Flag = "EspDistance",
+	Callback = function(enabled)
+		Session.espDistance = enabled
+	end,
+})
+
+ZombieEspBox:CreateToggle({
+	Name = "Tracers",
+	CurrentValue = false,
+	Flag = "EspTracers",
+	Callback = function(enabled)
+		Session.tracers = enabled
+		if not enabled then
+			for _, entry in pairs(espEntries) do
+				if entry.line then
+					pcall(function()
+						entry.line.Visible = false
+					end)
+				end
+			end
+		end
+	end,
+})
+
+FullbrightToggle = WorldBox:CreateToggle({
+	Name = "Fullbright",
+	CurrentValue = false,
+	Flag = "Fullbright",
+	Callback = function(enabled)
+		Session.fullbright = enabled
+		applyFullbright(enabled)
+		logEvent(enabled and "<Success>Fullbright on</Success>" or "<Muted>Fullbright off</Muted>")
+	end,
+})
+
+WorldBox:CreateToggle({
+	Name = "Menu cursor",
+	CurrentValue = true,
+	Flag = "FreeCursor",
+	Callback = function(enabled)
+		Session.freeCursor = enabled
+	end,
+})
+
+local AliveStatus = WorldBox:CreateStatus({
+	Name = "Alive",
+	Style = "Row",
+	Value = "0",
+})
+
+local LootStatusCount = WorldBox:CreateStatus({
+	Name = "Lootable",
+	Style = "Row",
+	Value = "0",
+})
+
+local RoundStatus = WorldBox:CreateStatus({
+	Name = "Round",
+	Style = "Row",
+	Value = "<Muted>—</Muted>",
+})
+
+---------------------------------------------------------------------
+-- Survival controls
+---------------------------------------------------------------------
+
+local WalkToggle, JumpToggle, FlyToggle
+
+WalkToggle = MoveBox:CreateToggle({
+	Name = "Walk speed",
+	CurrentValue = false,
+	Flag = "WalkEnabled",
+	Callback = function(enabled)
+		Session.walkEnabled = enabled
+		local humanoid = getHumanoid()
+		if humanoid and not enabled then
+			humanoid.WalkSpeed = 16
+		end
+		logEvent(enabled and "<Success>Speed on</Success>" or "<Muted>Speed off</Muted>")
+	end,
+})
+
+MoveBox:CreateSlider({
+	Name = "Speed",
+	Range = { 16, 200 },
+	Increment = 1,
+	Suffix = " studs/s",
+	CurrentValue = 40,
+	Flag = "WalkSpeed",
+	Callback = function(value)
+		Session.walkSpeed = value
+	end,
+})
+
+JumpToggle = MoveBox:CreateToggle({
+	Name = "Jump power",
+	CurrentValue = false,
+	Flag = "JumpEnabled",
+	Callback = function(enabled)
+		Session.jumpEnabled = enabled
+		applyJump()
+	end,
+})
+
+MoveBox:CreateSlider({
+	Name = "Jump power value",
+	Range = { 50, 500 },
+	Increment = 5,
+	CurrentValue = 90,
+	Flag = "JumpPower",
+	Callback = function(value)
+		Session.jumpPower = value
+		if Session.jumpEnabled then
+			applyJump()
+		end
+	end,
+})
+
+MoveBox:CreateToggle({
+	Name = "Infinite jump",
+	CurrentValue = false,
+	Flag = "InfiniteJump",
+	Callback = function(enabled)
+		Session.infiniteJump = enabled
+	end,
+})
+
+FlyToggle = MoveBox:CreateToggle({
+	Name = "Fly",
+	CurrentValue = false,
+	Flag = "FlyEnabled",
+	Callback = function(enabled)
+		if enabled then
+			if not startFly() then
+				Session.flyEnabled = false
+				if FlyToggle then
+					FlyToggle:Set(false, true)
+				end
+				notify("Fly", "No character to fly with")
+				return
+			end
+			Session.flyEnabled = true
+		else
+			Session.flyEnabled = false
+			stopFly()
+		end
+		logEvent(enabled and "<Success>Fly on</Success>" or "<Muted>Fly off</Muted>")
+	end,
+})
+
+MoveBox:CreateSlider({
+	Name = "Fly speed",
+	Range = { 10, 300 },
+	Increment = 5,
+	Suffix = " studs/s",
+	CurrentValue = 60,
+	Flag = "FlySpeed",
+	Callback = function(value)
+		Session.flySpeed = value
+	end,
+})
+
+SafetyBox:CreateToggle({
+	Name = "Void rescue",
+	CurrentValue = false,
+	Flag = "AntiVoid",
+	Callback = function(enabled)
+		Session.antiVoid = enabled
+	end,
+})
+
+SafetyBox:CreateToggle({
+	Name = "Infinite stamina",
+	CurrentValue = false,
+	Flag = "InfiniteStamina",
+	Callback = function(enabled)
+		Session.infiniteStamina = enabled
+	end,
+})
+
+local HealthStatus = SafetyBox:CreateStatus({
+	Name = "Health",
+	Style = "Row",
+	Value = "<Muted>—</Muted>",
+})
+
+local StateStatus = SafetyBox:CreateStatus({
+	Name = "State",
+	Style = "Row",
+	Value = "<Muted>—</Muted>",
+})
+
+---------------------------------------------------------------------
+-- Farm controls
+---------------------------------------------------------------------
+
+LootBox:CreateToggle({
+	Name = "Auto loot",
+	CurrentValue = false,
+	Flag = "AutoLoot",
+	Callback = function(enabled)
+		Session.autoLoot = enabled
+		Session.looted = {}
+		logEvent(enabled and "<Success>Auto loot on</Success>" or "<Muted>Auto loot off</Muted>")
+	end,
+})
+
+LootBox:CreateSlider({
+	Name = "Search radius",
+	Range = { 10, 300 },
+	Increment = 5,
+	Suffix = " studs",
+	CurrentValue = 60,
+	Flag = "LootRadius",
+	Callback = function(value)
+		Session.lootRadius = value
+	end,
+})
+
+LootBox:CreateToggle({
+	Name = "Teleport to loot",
+	CurrentValue = true,
+	Flag = "LootTeleport",
+	Callback = function(enabled)
+		Session.lootTeleport = enabled
+	end,
+})
+
+local LootStatus = LootBox:CreateStatus({
+	Name = "Nearest loot",
+	Style = "Row",
+	Value = "<Muted>None</Muted>",
+})
+
+local TeleportStatus = TravelBox:CreateStatus({
+	Name = "Position",
+	Style = "Row",
+	Value = "<Muted>—</Muted>",
+})
+
+TravelBox:CreateButton({
+	Name = "Teleport to nearest zombie",
+	Callback = function()
+		local best, bestDistance = nil, math.huge
+		for _, zombie in ipairs(getZombies()) do
+			local part = zombie:FindFirstChild("HumanoidRootPart") or zombie:FindFirstChild("Head")
+			if part and isAliveZombie(zombie) then
+				local distance = distanceTo(part)
+				if distance < bestDistance then
+					best, bestDistance = part, distance
+				end
+			end
+		end
+		local root = getRoot()
+		if best and root then
+			root.CFrame = CFrame.new(best.Position + Vector3.new(0, 3, 0))
+			logEvent("<Success>Teleported to zombie</Success>")
+		else
+			notify("Teleport", "No living zombie nearby")
+		end
+	end,
+})
+
+local initialPlayers = {}
+for _, player in ipairs(Players:GetPlayers()) do
+	if player ~= LOCAL_PLAYER then
+		table.insert(initialPlayers, player.Name)
+	end
+end
+
+local PlayerDropdown = TravelBox:CreateDropdown({
+	Name = "Player",
+	Options = #initialPlayers > 0 and initialPlayers or { "None" },
+	CurrentOption = initialPlayers[1] or "None",
+	Flag = "TravelPlayer",
+	Callback = function(option)
+		Session.travelPlayer = option
+	end,
+})
+
+TravelBox:CreateButton({
+	Name = "Teleport to player",
+	Callback = function()
+		local name = Session.travelPlayer
+		local root = getRoot()
+		if type(name) ~= "string" or not root then
+			notify("Teleport", "Pick a player first")
+			return
+		end
+		local targetPlayer = Players:FindFirstChild(name)
+		local character = targetPlayer and targetPlayer.Character
+		local part = character and character:FindFirstChild("HumanoidRootPart")
+		if part then
+			root.CFrame = CFrame.new(part.Position + Vector3.new(0, 3, 0))
+			logEvent("<Success>Teleported to " .. name .. "</Success>")
+		else
+			notify("Teleport", "That player has no character")
+		end
+	end,
+})
+
+local function refreshPlayerDropdown()
+	if not PlayerDropdown then
+		return
+	end
+	local options = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LOCAL_PLAYER then
+			table.insert(options, player.Name)
+		end
+	end
+	if #options == 0 then
+		options = { "None" }
+	end
+	if type(PlayerDropdown.Refresh) == "function" then
+		pcall(PlayerDropdown.Refresh, PlayerDropdown, options, true)
+	elseif type(PlayerDropdown.Set) == "function" then
+		pcall(PlayerDropdown.Set, PlayerDropdown, options)
+	end
+end
+
+Players.PlayerAdded:Connect(refreshPlayerDropdown)
+Players.PlayerRemoving:Connect(refreshPlayerDropdown)
+
+local RoundBoxStatus = FarmTab:CreateStatus({
+	Name = "Game mode",
+	Style = "Row",
+	Value = "<Muted>—</Muted>",
+})
+
+---------------------------------------------------------------------
+-- Info
+---------------------------------------------------------------------
+
+AboutBox:CreateParagraph({
+	Title = "GirlMaker | Revenant Protocol",
+	Content = "Aimbot, trigger, zombie and loot ESP, fullbright, movement and loot help.",
+})
+
+AboutBox:CreateParagraph({
+	Title = "Hotkeys",
+	Content = "F2 aimbot, F3 auto shoot, F4 zombie ESP, F5 fullbright.",
+})
+
+local KillsStatus = SessionBox:CreateStatus({
+	Name = "Kills",
+	Style = "Row",
+	Value = "0",
+})
+
+local LevelStatus = SessionBox:CreateStatus({
+	Name = "Level",
+	Style = "Row",
+	Value = "<Muted>—</Muted>",
+})
+
+local MoneyStatus = SessionBox:CreateStatus({
+	Name = "Money",
+	Style = "Row",
+	Value = "<Muted>—</Muted>",
+})
+
+local HealthInfoStatus = SessionBox:CreateStatus({
+	Name = "Character",
+	Style = "Row",
+	Value = "<Muted>—</Muted>",
+})
+
+Log = SessionBox:CreateLog({
+	Name = "Events",
+	MaxEntries = 120,
+	MaxRows = 8,
+	Timestamps = true,
+	EmptyText = "Nothing yet",
+})
+
+local StopButton = SessionBox:CreateButton({
+	Name = "Stop everything",
+	Style = "Primary",
+	Callback = function()
+		Session.aimEnabled = false
+		Session.autoShoot = false
+		Session.espZombies = false
+		Session.espLoot = false
+		Session.tracers = false
+		Session.walkEnabled = false
+		Session.jumpEnabled = false
+		Session.infiniteJump = false
+		Session.flyEnabled = false
+		Session.autoLoot = false
+		Session.antiVoid = false
+		Session.infiniteStamina = false
+		Session.fullbright = false
+
+		stopFly()
+		clearEsp()
+		applyFullbright(false)
+
+		local humanoid = getHumanoid()
+		if humanoid then
+			humanoid.WalkSpeed = 16
+			humanoid.JumpPower = 50
+		end
+
+		for _, toggle in ipairs({ AimToggle, AutoShootToggle, EspToggle, FullbrightToggle, WalkToggle, JumpToggle, FlyToggle }) do
+			if toggle then
+				pcall(function()
+					toggle:Set(false, true)
+				end)
+			end
+		end
+
+		logEvent("<Error>Everything stopped</Error>")
+		notify("GirlMaker", "All features disabled")
+	end,
+})
+
+---------------------------------------------------------------------
+-- Runtime
+---------------------------------------------------------------------
+
+local connections = {}
+
+local function connect(signal, handler)
+	local connection = signal:Connect(handler)
+	table.insert(connections, connection)
+	return connection
+end
+
+connect(UserInputService.JumpRequest, function()
+	if not Session.infiniteJump then
+		return
+	end
+	local humanoid = getHumanoid()
+	if not humanoid then
+		return
+	end
+	local now = os.clock()
+	if now < (Session.nextJumpAt or 0) then
+		return
+	end
+	Session.nextJumpAt = now + 0.15
+	pcall(function()
+		humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+	end)
+end)
+
+local HOTKEYS = {
+	[Enum.KeyCode.F2] = function()
+		Session.aimEnabled = not Session.aimEnabled
+		if AimToggle then
+			AimToggle:Set(Session.aimEnabled, true)
+		end
+		notify("Aimbot", Session.aimEnabled and "On" or "Off")
+	end,
+	[Enum.KeyCode.F3] = function()
+		Session.autoShoot = not Session.autoShoot
+		if AutoShootToggle then
+			AutoShootToggle:Set(Session.autoShoot, true)
+		end
+		notify("Auto shoot", Session.autoShoot and "On" or "Off")
+	end,
+	[Enum.KeyCode.F4] = function()
+		Session.espZombies = not Session.espZombies
+		if EspToggle then
+			EspToggle:Set(Session.espZombies, true)
+		end
+		if not Session.espZombies then
+			clearEsp()
+		end
+		notify("Zombie ESP", Session.espZombies and "On" or "Off")
+	end,
+	[Enum.KeyCode.F5] = function()
+		Session.fullbright = not Session.fullbright
+		if FullbrightToggle then
+			FullbrightToggle:Set(Session.fullbright, true)
+		end
+		applyFullbright(Session.fullbright)
+		notify("Fullbright", Session.fullbright and "On" or "Off")
+	end,
+}
+
+connect(UserInputService.InputBegan, function(input, gameProcessed)
+	if gameProcessed then
+		return
+	end
+	local handler = HOTKEYS[input.KeyCode]
+	if handler then
+		pcall(handler)
+	end
+end)
+
+-- A respawn resets the humanoid, so the movement settings are re-applied on every spawn.
+local function onCharacterAdded(character)
+	task.wait(0.6)
+	local humanoid = character:FindFirstChildOfClass("Humanoid")
+	if humanoid then
+		if Session.walkEnabled then
+			humanoid.WalkSpeed = Session.walkSpeed
+		end
+		if Session.jumpEnabled then
+			humanoid.UseJumpPower = true
+			humanoid.JumpPower = Session.jumpPower
+		end
+	end
+	if Session.flyEnabled then
+		startFly()
+	end
+	logEvent("<Muted>Character spawned</Muted>")
+end
+
+if LOCAL_PLAYER.Character then
+	task.spawn(onCharacterAdded, LOCAL_PLAYER.Character)
+end
+connect(LOCAL_PLAYER.CharacterAdded, onCharacterAdded)
+
+local hudAccumulator = 0
+local espAccumulator = 0
+
+connect(RunService.Heartbeat, function(deltaTime)
+	if Session.destroyed then
+		return
+	end
+
+	stepCombat()
+	stepSurvival()
+	stepFarm()
+
+	espAccumulator += deltaTime
+	if espAccumulator >= 0.2 then
+		espAccumulator = 0
+		pcall(refreshEsp)
+	end
+
+	hudAccumulator += deltaTime
+	if hudAccumulator < 0.4 then
+		return
+	end
+	hudAccumulator = 0
+
+	-- statuses
+	local target = Session.target
+	if target then
+		local humanoid = getZombieHumanoid(target)
+		local part = zombieAimPart(target, Session.aimPart)
+		setStatus(TargetStatus, zombieLabel(target))
+		setStatus(TargetHealthStatus, humanoid and string.format("%d", math.ceil(humanoid.Health)) or "—")
+		setStatus(TargetDistanceStatus, string.format("%dm", math.floor(distanceTo(part))))
+	else
+		setStatus(TargetStatus, "<Muted>None</Muted>")
+		setStatus(TargetHealthStatus, "<Muted>—</Muted>")
+		setStatus(TargetDistanceStatus, "<Muted>—</Muted>")
+	end
+	setStatus(ShotsStatus, tostring(Session.shots))
+
+	local alive, lootable = 0, 0
+	for _, zombie in ipairs(getZombies()) do
+		if isAliveZombie(zombie) then
+			alive += 1
+		end
+		if hasLoot(zombie) then
+			lootable += 1
+		end
+	end
+	setStatus(AliveStatus, tostring(alive))
+	setStatus(LootStatusCount, tostring(lootable))
+
+	local sample = nil
+	for _, zombie in ipairs(getZombies()) do
+		if isAliveZombie(zombie) then
+			sample = zombie
+			break
+		end
+	end
+	if sample then
+		local round = sample:GetAttribute("EndlessRound")
+		local scaled = sample:GetAttribute("EndlessScaledHealth")
+		setStatus(RoundStatus, string.format("round %s, hp %s", tostring(round or "—"), tostring(scaled and math.floor(scaled) or "—")))
+	end
+
+	local mode = game:GetService("ReplicatedStorage"):FindFirstChild("GlobalSettings")
+	local gameMode = mode and mode:FindFirstChild("GameMode")
+	setStatus(RoundBoxStatus, gameMode and tostring(gameMode.Value) or "<Muted>—</Muted>")
+
+	local lootTarget, lootDistance = nearestLootable()
+	if lootTarget then
+		setStatus(LootStatus, string.format("%s %dm", zombieLabel(lootTarget), math.floor(lootDistance)))
+	else
+		setStatus(LootStatus, "<Muted>None</Muted>")
+	end
+
+	local humanoid = getHumanoid()
+	local root = getRoot()
+	setStatus(HealthStatus, humanoid and string.format("%d / %d", math.ceil(humanoid.Health), math.ceil(humanoid.MaxHealth)) or "<Muted>—</Muted>")
+	setStatus(StateStatus, humanoid and humanoid:GetState().Name or "<Muted>—</Muted>")
+	setStatus(HealthInfoStatus, humanoid and string.format("%d hp", math.ceil(humanoid.Health)) or "<Muted>dead</Muted>")
+	setStatus(TeleportStatus, root and string.format("%d, %d, %d", math.floor(root.Position.X), math.floor(root.Position.Y), math.floor(root.Position.Z)) or "<Muted>—</Muted>")
+
+	-- session statistics come from the game's own leaderboard attributes
+	local kills = LOCAL_PLAYER:GetAttribute("RPLeaderboardKills")
+	local level = LOCAL_PLAYER:GetAttribute("CachedLevel")
+	local money = LOCAL_PLAYER:GetAttribute("CachedMoney")
+	if type(kills) == "number" then
+		if not Session.startKills then
+			Session.startKills = kills
+		end
+		setStatus(KillsStatus, string.format("%d (+%d)", kills, kills - Session.startKills))
+	end
+	setStatus(LevelStatus, type(level) == "number" and tostring(level) or "<Muted>—</Muted>")
+	setStatus(MoneyStatus, type(money) == "number" and tostring(money) or "<Muted>—</Muted>")
+end)
+
+-- The aimbot has to write the camera after the game's own camera step, otherwise the write is
+-- overwritten before the frame is drawn.
+RunService:BindToRenderStep(RENDER_PREFIX .. "Camera", Enum.RenderPriority.Camera.Value + 1, function()
+	if Session.destroyed then
+		return
+	end
+	if Session.aimEnabled and Session.target then
+		aimCamera()
+	end
+end)
+
+RunService:BindToRenderStep(RENDER_PREFIX .. "Cursor", Enum.RenderPriority.Last.Value, stepCursor)
+
+---------------------------------------------------------------------
+-- Destroy
+---------------------------------------------------------------------
+
+local function destroy()
+	if Session.destroyed then
+		return
+	end
+	Session.destroyed = true
+
+	pcall(function()
+		RunService:UnbindFromRenderStep(RENDER_PREFIX .. "Camera")
+	end)
+	pcall(function()
+		RunService:UnbindFromRenderStep(RENDER_PREFIX .. "Cursor")
+	end)
+
+	for _, connection in ipairs(connections) do
+		pcall(function()
+			connection:Disconnect()
+		end)
+	end
+	connections = {}
+
+	stopFly()
+	clearEsp()
+	applyFullbright(false)
+
+	pcall(function()
+		espFolder:Destroy()
+	end)
+
+	local humanoid = getHumanoid()
+	if humanoid then
+		pcall(function()
+			humanoid.WalkSpeed = 16
+			humanoid.JumpPower = 50
+		end)
+	end
+
+	pcall(function()
+		Window:Destroy()
+	end)
+
+	if getgenv then
+		getgenv()[SESSION_KEY] = nil
+	end
+end
+
+local sessionApi = {
+	Window = Window,
+	Airflow = Airflow,
+	Flags = Flags,
+	Session = Session,
+	Destroy = destroy,
+	SetFullbright = applyFullbright,
+	RefreshEsp = refreshEsp,
+	FindTarget = findTarget,
+	Log = function(text)
+		logEvent(text)
+	end,
+}
+
+if getgenv then
+	getgenv()[SESSION_KEY] = sessionApi
+end
+
+logEvent("<Success>GirlMaker loaded</Success>")
+refreshPlayerDropdown()
+notify("GirlMaker", "Revenant Protocol loaded. RightControl opens the menu.")
+
+return sessionApi
